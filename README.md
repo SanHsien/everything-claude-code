@@ -2210,3 +2210,7 @@ The short version:
 MIT. Use it freely, adapt it to your workflow, and contribute back when you can.
 
 **Star this repo if it helps. Read the guides. Build something great.**
+
+---
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/SanHsien)
