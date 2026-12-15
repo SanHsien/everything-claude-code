@@ -1009,3 +1009,7 @@ Opus 審查判定 fix-first：F1–F5 的原始輸入都擋、無誤擋、測試
 
 `package.json` 的 `overrides` 與 `resolutions` 中 `minimatch` 11.0.1 → 11.0.12，`package-lock.json` 與 `yarn.lock` 同步（yarn 4.9.2 `install --mode=update-lockfile`；先前不能用 npm 的 `--package-lock-only`，它會把 `yarn.lock` 整份改寫成別的格式），`@isaacs/nonrecursive-glob-match` 連帶 1.0.3 → 1.1.0。minimatch 11.0.12 要求 Node 20 以上，專案 `engines` 仍寫 `>=18`；minimatch 只在開發工具鏈，Node 18 已停止維護，不調整 `engines`。驗證：`npm ci`、`npm test` 全過；第一次整套有一項（`story-lifecycle-errors.test.js`）並行時失敗，單獨重跑在改前改後都通過，再整套重跑 exit 0。
 未處理：glob（#中，npm／yarn 各一）要 14.0.6，現為 13.0.6，消費者的宣告範圍不接受，保留開啟；cookie（Rust，`ecc2/Cargo.lock`）已有 Dependabot PR #13。
+
+## 2026-12-15：CI 的 yarn lane 自 72e277c0 起紅燈，根因是 `yarn.lock` 被改回 Yarn v1 格式
+
+`72e277c0`（minimatch 11.0.12）提交的 `yarn.lock` 檔頭是 `# yarn lockfile v1`，不是 Berry 的 `__metadata`。這就是 2026-09 條目「二、跑本機測試會把 `yarn.lock` 改寫成 Yarn v1 格式」記下的污染，提交前沒確認檔頭。CI 的 `Test (*, Node 22.x, yarn, pm)` 三個 job（macOS、Ubuntu、Windows）在 `yarn install --mode=skip-build` 報 `YN0028 The lockfile would have been modified`（Resolution step 要新增 291 個條目），其餘 18 個 job 綠；12-09、12-13（`b530ac84`）、12-14（`4bc900bc`）同因。修法：以 `747d127a` 的 Berry 版 `yarn.lock` 為底，用 yarn 4.9.2 `install --mode=update-lockfile` 重生，差異只剩 `minimatch` 11.0.1 → 11.0.12 與 `@isaacs/nonrecursive-glob-match` 1.0.3 → 1.1.0（兩者本來就是 12-09 條目要的內容）；在乾淨目錄 `yarn install --immutable --mode=skip-build` exit 0。防線：動 `yarn.lock` 的 commit 提交前用 `head -1 yarn.lock` 確認不是 `# yarn lockfile v1`。
