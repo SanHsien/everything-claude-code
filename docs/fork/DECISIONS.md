@@ -1017,3 +1017,9 @@ Opus 審查判定 fix-first：F1–F5 的原始輸入都擋、無誤擋、測試
 ## 2026-12-15：cross-spawn 高危與 critical 告警，`Dependabot Updates` 兩條 run 紅燈
 
 12-14 的兩條紅 `Dependabot Updates`（`49291398045`、`49291399458`）都是 `security_update_not_possible`：`cross-spawn`（critical `<7.1.0`、high `<7.1.1`，根目錄 `package-lock.json`／`yarn.lock` 共 6 筆告警）無法升版，因為 `@opencode-ai/sdk@1.4.3` 把 `cross-spawn` 釘死在 `7.0.6`；`glob`（medium，要 14.0.6）是 `c8@11.0.0` → `test-exclude@8.0.0` 要求 `^13.0.6`。`package.json` 的 `overrides` 與 `resolutions` 新增 `cross-spawn: 7.1.2`（同 minor、已發佈、不在 `npm audit` 內），`package-lock.json` 以 `npm install --package-lock-only --ignore-scripts` 在只含 `package.json`／`package-lock.json` 的暫存目錄重生，`yarn.lock` 以 yarn 4.9.2 `install --mode=update-lockfile` 重生；兩個鎖檔的差異都只有 `cross-spawn` 一個條目。`glob` 維持不處理：要升到 14.x 必須強迫 `test-exclude` 跨大版本，見 12-09 條目。`.opencode/package.json`（獨立套件，`dependabot.yml` 只列 `/`，告警 #69–#71 含一筆 critical）同樣加 `overrides.cross-spawn: 7.1.2`，`.opencode/package-lock.json` 重生後 `npm audit` 為 0；`tests/plugin-manifest.test.js`（71 過）與 `tests/docs/ecc2-release-surface.test.js`（28 過）本機通過。`npm audit` 另列 `ws`（high，經 `viem`），未處理。
+
+## 2026-12-15：Coverage job 在 Node 20 上 V8 heap OOM（exit 134）
+
+`ddcb1d3b` 的 `Coverage` job 連兩次 `FatalProcessOutOfMemory`（run `49453352459` 與其重跑）；前一個提交 `dda83909` 同 job 綠，`ddcb1d3b` 只動 `.opencode/` 鎖檔與文件，不進 coverage。判斷是 c8 收 9.5k 測試的 coverage 資料已貼近 Node 20 預設 heap 上限，偶發越線。
+
+**決定**：`ci.yml` 的 `Run coverage` 步驟加 `NODE_OPTIONS=--max-old-space-size=5120`（ubuntu runner 有 7 GB）。只動這一步，不改產品 CI 矩陣；上游若自己調整就以上游為準。

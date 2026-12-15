@@ -462,6 +462,10 @@ jobs:
           printf 'ecc-pcre2-probe\n' | rg --pcre2 -- '^ecc-pcre2-probe$'
 
       - name: Run coverage
+        # Fork patch (2026-12-15): V8 heap OOM (exit 134) on the 9.5k-test suite under c8;
+        # give the runner's 7 GB some room instead of the ~2 GB default heap.
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
         run: npm run coverage
 
       - name: Upload coverage report
