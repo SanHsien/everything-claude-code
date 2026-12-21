@@ -1023,3 +1023,45 @@ Opus 審查判定 fix-first：F1–F5 的原始輸入都擋、無誤擋、測試
 `ddcb1d3b` 的 `Coverage` job 連兩次 `FatalProcessOutOfMemory`（run `49453352459` 與其重跑）；前一個提交 `dda83909` 同 job 綠，`ddcb1d3b` 只動 `.opencode/` 鎖檔與文件，不進 coverage。判斷是 c8 收 9.5k 測試的 coverage 資料已貼近 Node 20 預設 heap 上限，偶發越線。
 
 **決定**：`ci.yml` 的 `Run coverage` 步驟加 `NODE_OPTIONS=--max-old-space-size=5120`（ubuntu runner 有 7 GB）。只動這一步，不改產品 CI 矩陣；上游若自己調整就以上游為準。
+
+## 2026-12-19：重評 monitored 釘點
+
+來源：指揮者於 2026-12-19 以 `gh api repos/affaan-m/ECC/pulls/<n>` 實查的 `ecc-now-full.tsv`（35 筆）；本輪沿用該 API 快照，未重新連線查詢。28 筆已合併、4 筆關閉未合併、3 筆 open；比對 baseline 後只裁決 31 筆已移動項目（28 merged、1 closed、2 open）。未移動的 #3816、#3859、#3878、#3890 保留原釘點及裁決。
+
+已合併項目共用 ROADMAP 既有「整棵採用上游」列，不另開重複待辦；本輪只更新監看資料，未採用產品碼。`reviewed_through`、PR／issue 水位與日期維持不變。
+
+限制：已合併的 28 筆依 `collect_stale_monitored` 的狀態語意（open／draft／closed，GitHub MERGED 歸為 closed）釘為 `closed`；「已合併」與「關閉未合併」的區別記在上表。指揮者 2026-12-21 以 `python tools/check_upstream_updates.py --strict` 實查：monitored 35 筆全部仍在裁決時的 head 與 state（strict 仍 exit 1，原因是既有的未審 commit 軸，見上方整棵採用列）。
+
+| 項目 | 舊 → 新 head／state | 裁決 |
+| --- | --- | --- |
+| [#3813](https://github.com/affaan-m/ECC/pull/3813) | `1a6cbb6716ec3a4c0ba6c454db042ad4e3c0050f` (open) → `1a6cbb6716ec3a4c0ba6c454db042ad4e3c0050f` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3814](https://github.com/affaan-m/ECC/pull/3814) | `21d651cb8e78f79be278c3a0ca7cdb4ed8a81b09` (open) → `21d651cb8e78f79be278c3a0ca7cdb4ed8a81b09` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3818](https://github.com/affaan-m/ECC/pull/3818) | `a60b444b88ca9ffbade2736056b1cdda03d7ba25` (open) → `a60b444b88ca9ffbade2736056b1cdda03d7ba25` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3819](https://github.com/affaan-m/ECC/pull/3819) | `14be9053279c81d3a43a568438d240e69db6c6f3` (open) → `14be9053279c81d3a43a568438d240e69db6c6f3` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3820](https://github.com/affaan-m/ECC/pull/3820) | `f8b9a404363e5a6575b852f81637425d320bd48e` (open) → `f8b9a404363e5a6575b852f81637425d320bd48e` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3822](https://github.com/affaan-m/ECC/pull/3822) | `00a8fe96f861b035a61d42fccf04b8a80dec6519` (open) → `00a8fe96f861b035a61d42fccf04b8a80dec6519` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3824](https://github.com/affaan-m/ECC/pull/3824) | `f914d617fd495786e4a8939b05fdc9a18c1c2a71` (open) → `f914d617fd495786e4a8939b05fdc9a18c1c2a71` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3830](https://github.com/affaan-m/ECC/pull/3830) | `fbd14b443190a8f3ef4ba0c73eca0be1525db6d6` (open) → `fbd14b443190a8f3ef4ba0c73eca0be1525db6d6` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3849](https://github.com/affaan-m/ECC/pull/3849) | `5f72adbd83fb83d15bb4134ac0161e83f1f3cfef` (open) → `291588270726ca83f67dc5f81211b4aeeabb0f4a` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3853](https://github.com/affaan-m/ECC/pull/3853) | `1902461a0d78e6ffe37318b8f776b3f44a114bc1` (open) → `1902461a0d78e6ffe37318b8f776b3f44a114bc1` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3858](https://github.com/affaan-m/ECC/pull/3858) | `f0f68e6307a3a976738348dca709fa612483e04d` (open) → `f0f68e6307a3a976738348dca709fa612483e04d` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3860](https://github.com/affaan-m/ECC/pull/3860) | `f841420f225965b994981813cdce12c13e25ec51` (draft) → `f841420f225965b994981813cdce12c13e25ec51` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3862](https://github.com/affaan-m/ECC/pull/3862) | `fc7ec24d567abaf5c6771efe20c901dbc3dcbd1a` (open) → `fc7ec24d567abaf5c6771efe20c901dbc3dcbd1a` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3864](https://github.com/affaan-m/ECC/pull/3864) | `464440aa5134311f327c4254d35e286b6af43037` (open) → `464440aa5134311f327c4254d35e286b6af43037` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3870](https://github.com/affaan-m/ECC/pull/3870) | `0b4560ef902cf01321af6d97c4bbfd8844e3c9d2` (open) → `f4ff94082699d5c524de5612e14b932197e64d7f` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3871](https://github.com/affaan-m/ECC/pull/3871) | `cd51c1ee063028985ed101f87bbbf92d5d847d72` (open) → `cd51c1ee063028985ed101f87bbbf92d5d847d72` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3872](https://github.com/affaan-m/ECC/pull/3872) | `cfe051de5f28684bbac235277e37f9457098867d` (open) → `cfe051de5f28684bbac235277e37f9457098867d` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3873](https://github.com/affaan-m/ECC/pull/3873) | `3d7034872ea028e5999aadc48e68e2c622892f3d` (open) → `3d7034872ea028e5999aadc48e68e2c622892f3d` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3874](https://github.com/affaan-m/ECC/pull/3874) | `3d8a6a140143897ff630cd892652f92ed0170c82` (open) → `3d8a6a140143897ff630cd892652f92ed0170c82` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3876](https://github.com/affaan-m/ECC/pull/3876) | `25c838253f61ecb4e931ceaf8c1b53f67b4850e5` (open) → `25c838253f61ecb4e931ceaf8c1b53f67b4850e5` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3880](https://github.com/affaan-m/ECC/pull/3880) | `df742084cc7802a64f09fd0cd1967a0fc60afb98` (open) → `a3875d6200717c83863c320f1f1c3b03c9b2d232` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3881](https://github.com/affaan-m/ECC/pull/3881) | `9470dc69a1369e1b91130d0df23ac254e17926df` (open) → `9470dc69a1369e1b91130d0df23ac254e17926df` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3882](https://github.com/affaan-m/ECC/pull/3882) | `b2cb4b399bb6a390802e96abcc6af8df88ac1fd2` (draft) → `b2cb4b399bb6a390802e96abcc6af8df88ac1fd2` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3884](https://github.com/affaan-m/ECC/pull/3884) | `c449f076f5c6dbdbea8e598f116f42349ef3822b` (open) → `c449f076f5c6dbdbea8e598f116f42349ef3822b` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3885](https://github.com/affaan-m/ECC/pull/3885) | `d9453df6fb3e6270a061fa4e8b3aa5a32c086881` (open) → `d9453df6fb3e6270a061fa4e8b3aa5a32c086881` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3894](https://github.com/affaan-m/ECC/pull/3894) | `b37b73248b75725c58fe14d4f5700b64e8ebc191` (open) → `b37b73248b75725c58fe14d4f5700b64e8ebc191` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3899](https://github.com/affaan-m/ECC/pull/3899) | `6f106b85553844d197e6da874c3ff0e9cab25e17` (open) → `e80f5a11bb21cdbab799ed6bb44255f3cd01d605` (open) | 繼續監看：仍未合併；涉及 Copilot／Windows 驗收，待上游合併或本線出現對應需求再重審。 |
+| [#3900](https://github.com/affaan-m/ECC/pull/3900) | `7eb5ef12fad3e22cfc0f4368e0c52f083f6db37f` (open) → `7eb5ef12fad3e22cfc0f4368e0c52f083f6db37f` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+| [#3901](https://github.com/affaan-m/ECC/pull/3901) | `7f379cb553f9decbba52c8c2ba3c0d7d6b8c959e` (open) → `bf7f495a5307caf85a41b05c82757b2a3a8fcf20` (closed) | 不採用：上游關閉未合併，停止監看；保留 closed 釘點作裁決記錄。 |
+| [#3918](https://github.com/affaan-m/ECC/pull/3918) | `96d99c2e289347002029885d74b4e48d9d37914e` (open) → `d620fa591c14d83a54c9d99a73c5e3409c94da77` (open) | 繼續監看：仍未合併；涉及 workflow security 驗證，待上游合併或本線確認對應缺陷再重審。 |
+| [#3921](https://github.com/affaan-m/ECC/pull/3921) | `322e347a86f206dff8063bfc330889087ed74c40` (open) → `322e347a86f206dff8063bfc330889087ed74c40` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
