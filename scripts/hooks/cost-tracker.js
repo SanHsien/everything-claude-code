@@ -109,10 +109,10 @@ function getRates(model, usage = {}) {
     return promptTokens > 100000 ? RATE_TABLE.haiku55Long : RATE_TABLE.haiku55;
   }
   if (m.includes('haiku')) return RATE_TABLE.haiku;
-  if (/(?:^|[^a-z0-9])sonnet-5-5(?:[^a-z0-9]|$)/.test(m)) return RATE_TABLE.sonnet55;
+  if (/(?:^|[^a-z0-9])sonnet-5-[56](?:[^a-z0-9]|$)/.test(m)) return RATE_TABLE.sonnet55;
   if (isSonnet5(m)) return RATE_TABLE.sonnet5;
   if (LEGACY_OPUS_RE.test(m)) return RATE_TABLE.opusLegacy;
-  if (/(?:^|[^a-z0-9])opus-5-5(?:[^a-z0-9]|$)/.test(m)) return RATE_TABLE.opus55;
+  if (/(?:^|[^a-z0-9])opus-5-[56](?:[^a-z0-9]|$)/.test(m)) return RATE_TABLE.opus55;
   if (m.includes('opus'))  return RATE_TABLE.opus;
   return RATE_TABLE.sonnet;
 }

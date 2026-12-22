@@ -704,6 +704,8 @@ function runTests() {
       model, id, usage: { input_tokens: input, output_tokens: output }
     });
     assert.strictEqual(priceMessages([message('claude-opus-5-5', 1000, 1000)]).estimated_cost_usd, 0.024);
+    assert.strictEqual(priceMessages([message('claude-opus-5-6', 1000, 1000)]).estimated_cost_usd, 0.024);
+    assert.strictEqual(priceMessages([message('claude-sonnet-5-6', 1000, 1000)]).estimated_cost_usd, 0.012);
     assert.strictEqual(priceMessages([message('claude-haiku-5-5', 1000, 1000)]).estimated_cost_usd, 0.0006);
     assert.strictEqual(priceMessages([message('claude-haiku-5-5', 100000, 1000)]).estimated_cost_usd, 0.0105);
     assert.strictEqual(priceMessages([message('claude-haiku-5-5', 100001, 1000)]).estimated_cost_usd, 0.052501);
