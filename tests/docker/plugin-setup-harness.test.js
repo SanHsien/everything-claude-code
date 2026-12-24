@@ -269,14 +269,14 @@ test('fixture runner delegates to the cross-platform test entry point', () => {
   );
 });
 
-test('uses one shell-free focused runner across Linux, macOS, and Windows', () => {
+test('uses one shell-free focused runner on Windows', () => {
   const ci = read(files.ci);
   const packageJson = read(files.packageJson);
   const platformRunner = read(files.platformRunner);
 
-  for (const os of ['ubuntu-latest', 'windows-latest', 'macos-latest']) {
-    assert.match(ci, new RegExp(`os:\\s*${os},[^}]*scope:\\s*full`), `${os} must run the full suite`);
-  }
+  // Fork: automatic CI is Windows only (docs/fork/DECISIONS.md, 2026-12-25).
+  assert.match(ci, /os:\s*windows-latest,[^}]*scope:\s*full/, 'windows-latest must run the full suite');
+  assert.doesNotMatch(ci, /os:\s*(?:ubuntu|macos)-latest,[^}]*scope:/);
   assert.match(
     packageJson,
     /"test:plugin-setup-platform":\s*"node docker\/plugin-setup\/run-platform-tests\.js"/

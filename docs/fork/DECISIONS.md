@@ -1,5 +1,23 @@
 # 維護決策
 
+## 2026-12-25：用覆寫修補間接相依套件的弱點
+
+**決定**：`package.json` 的 `overrides` 與 `resolutions` 加入 `glob` 14.0.9、`semver` 7.8.6、`viem` 2.58.15、`ws` 8.23.4，兩份鎖定檔同步更新。
+
+**驗證**：完整測試通過；覆蓋率工具在 Node 24 實跑通過。Node 26 下 `c8` 仍會因 `yargs` 的載入方式失敗，與這次更新無關，CI 不受影響。
+
+**重新評估**：上層套件自己升到修正版時，移除對應覆寫。
+
+## 2026-12-25：CI 只留 Windows
+
+**決定**：`ci.yml` 的測試與 `Packed Install`、`fork-maintenance.yml` 都只跑 `windows-latest`。Lint、元件驗證、Python、安全與覆蓋率檢查與平台無關，留在原本的 Ubuntu runner。
+
+**理由**：維護者只用 Windows。12-22 的 `main` 紅燈是 macOS 的 bun 測試逾時被取消，其餘 22 項全過。macOS 用量又以倍數計價。
+
+**限制**：上游的 macOS、Linux 產品碼與 `release.yml` 保留，不承諾相容。Bun 在 Windows 的支援有限，不另開測試。同步上游時不把這些平台帶回 CI；`tests/ci/release-packed-artifact-workflow.test.js` 會核對安裝測試的平台。
+
+**重新評估**：維護者開始在其他平台使用本專案。
+
 ## 2026-08-27：建立 Windows-first 維護型 fork
 
 **決定**：fork [`affaan-m/ECC`](https://github.com/affaan-m/ECC)，本地與 origin 使用名稱 `everything-claude-code`，保留 MIT 授權與完整歷史，預設分支維持 `main`。本線聚焦 Windows fork gate、危險 workflow 隔離、繁中維護文件，以及逐筆審查的上游追蹤。

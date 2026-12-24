@@ -645,11 +645,11 @@ test('pull-request CI packs once and exports the exact installer artifact identi
   assert.match(pack, /name:\s*ecc-ci-installer-artifact/);
 });
 
-test('pull-request CI runs the same packed installer on Linux, macOS, and Windows', () => {
+test('pull-request CI runs the same packed installer on Windows', () => {
   const source = load('.github/workflows/ci.yml');
   const lifecycle = jobBlock(source, 'packed-install-lifecycle', 'validate');
   assert.match(lifecycle, /needs:\s*pack-installer/);
-  assert.match(lifecycle, /os:\s*\[ubuntu-latest, macos-latest, windows-latest\]/);
+  assert.match(lifecycle, /os:\s*\[windows-latest\]/);
   assert.match(lifecycle, /node-version:\s*['"]20\.x['"]/);
   assert.match(lifecycle, /name:\s*ecc-ci-installer-artifact/);
   assert.match(lifecycle, /ECC_RELEASE_PACKAGE:\s*release-artifacts\/\$\{\{ needs\.pack-installer\.outputs\.package_file \}\}/);

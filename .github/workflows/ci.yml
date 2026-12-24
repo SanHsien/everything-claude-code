@@ -32,21 +32,10 @@ jobs:
       # times per push, with Windows lanes at 30 to 40 minutes each.
       matrix:
         include:
-          # Full suite: Linux on every supported Node line, current LTS on Windows and macOS.
-          - { os: ubuntu-latest, node: '18.x', pm: npm, scope: full }
-          - { os: ubuntu-latest, node: '20.x', pm: npm, scope: full }
-          - { os: ubuntu-latest, node: '22.x', pm: npm, scope: full }
+          # Fork: Windows only (docs/fork/DECISIONS.md, 2026-12-25). Bun has limited Windows support.
           - { os: windows-latest, node: '22.x', pm: npm, scope: full }
-          - { os: macos-latest, node: '22.x', pm: npm, scope: full }
-          # Package-manager lanes on current LTS. Bun has limited Windows support.
-          - { os: ubuntu-latest, node: '22.x', pm: pnpm, scope: pm }
-          - { os: ubuntu-latest, node: '22.x', pm: yarn, scope: pm }
-          - { os: ubuntu-latest, node: '22.x', pm: bun, scope: pm }
           - { os: windows-latest, node: '22.x', pm: pnpm, scope: pm }
           - { os: windows-latest, node: '22.x', pm: yarn, scope: pm }
-          - { os: macos-latest, node: '22.x', pm: pnpm, scope: pm }
-          - { os: macos-latest, node: '22.x', pm: yarn, scope: pm }
-          - { os: macos-latest, node: '22.x', pm: bun, scope: pm }
 
     steps:
       - name: Checkout
@@ -243,7 +232,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [windows-latest]
 
     steps:
       - name: Checkout lifecycle test
