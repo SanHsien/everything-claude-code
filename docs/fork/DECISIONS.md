@@ -1105,6 +1105,6 @@ Opus 審查判定 fix-first：F1–F5 的原始輸入都擋、無誤擋、測試
 
 ## 2026-12-26：CI 只在 Windows 跑
 
-維護者只使用 Windows（2026-12-22 決定不維護 macOS 與 Linux）。`python-tests`、`security`（含測試的那段）與 `taste-skills` 改在 Windows 跑。搬到 Windows 後發現貢獻審查的安全證據比對把反斜線路徑當成不同檔案；已統一成斜線，並只更新這兩個測試檔在 `source-sha256.json` 的雜湊。文件稽核腳本（`docs-governance`）在 Windows 印出反斜線路徑、遇到舊式字碼頁會當掉，也一併修好。
+維護者只使用 Windows（2026-12-22 決定不維護 macOS 與 Linux）。`python-tests`、`security`（含測試的那段）改在 Windows 跑。`taste-skills` 改過之後 222 項有 66 項失敗：這個影片技能的安全讀寫需要 `O_NOFOLLOW`，Windows 沒有，它本來就會拒絕執行。所以 workflow 檔還原成上游版本，並在 GitHub 停用；技能檔照上游保留，在 Windows 不能用。復原用 `gh workflow enable taste-skills.yml --repo SanHsien/everything-claude-code`。搬到 Windows 後發現貢獻審查的安全證據比對把反斜線路徑當成不同檔案；已統一成斜線，並只更新這兩個測試檔在 `source-sha256.json` 的雜湊。文件稽核腳本（`docs-governance`）在 Windows 印出反斜線路徑、遇到舊式字碼頁會當掉，也一併修好。
 
 **重審條件**：要在 Linux 或 macOS 上實際使用時。
