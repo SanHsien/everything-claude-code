@@ -10,6 +10,7 @@ const { applyInstallPlan, previewInstallPlan } = require('../../scripts/lib/inst
 const { listInstallTargetAdapters } = require('../../scripts/lib/install-targets/registry');
 const { isExplicitSkillOnlyTarget } = require('../../scripts/lib/install-manifests');
 const { uninstallInstalledStates } = require('../../scripts/lib/install-lifecycle');
+const { hasPinnedGrokCommit } = require('../helpers/grok-pin');
 
 let passed = 0;
 let failed = 0;
@@ -36,6 +37,10 @@ function readState(plan) {
 }
 
 for (const adapter of listInstallTargetAdapters()) {
+  if (adapter.target === 'grok' && !hasPinnedGrokCommit()) {
+    console.log('  SKIP grok: the pinned affaan-m/ECC commit is not in this clone');
+    continue;
+  }
   test(`${adapter.target}: preserve user files through preview, install, reinstall and uninstall`, context => {
     const nativeTarget = ['codex', 'gemini', 'opencode'].includes(adapter.target);
     const moduleId = isExplicitSkillOnlyTarget(adapter.target)

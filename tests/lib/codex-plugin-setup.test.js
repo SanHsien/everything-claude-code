@@ -549,15 +549,17 @@ async function runTests() {
         { command: process.execPath, args: [entry, ...PLUGIN_LIST], stdout: '{}' },
       ]);
       const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-      const existsSync = fs.existsSync;
+      const { existsSync, readFileSync } = fs;
       Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
       fs.existsSync = file => present.has(file);
+      fs.readFileSync = () => '"%_prog%" "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*';
       try {
         await runCodexCommand(PLUGIN_LIST, { env: { Path: `C:\\Windows;${shimDir}` } }, {
           execFile: fake.execFile,
         });
       } finally {
         fs.existsSync = existsSync;
+        fs.readFileSync = readFileSync;
         Object.defineProperty(process, 'platform', platform);
       }
       assert.strictEqual(fake.calls.length, 1);

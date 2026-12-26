@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
+const { hasPinnedGrokCommit } = require('../helpers/grok-pin');
 const crypto = require('crypto');
 const yaml = require('js-yaml');
 const { applyInstallPlan } = require('../../scripts/lib/install/apply');
@@ -202,7 +203,9 @@ function runTests() {
     assert.throws(() => canonicalArgs(['--target', 'claude']), /Invalid value for --target: claude/);
   })) passed++; else failed++;
 
-  if (test('plans Grok through the canonical request with a local pinned fixture', () => {
+  if (!hasPinnedGrokCommit()) {
+    console.log('  - skipped: the pinned affaan-m/ECC Grok commit is not in this clone');
+  } else if (test('plans Grok through the canonical request with a local pinned fixture', () => {
     const homeDir = createTempDir('install-apply-grok-home-');
     const fixtureRoot = createTempDir('install-apply-grok-source-');
     const sourceRoot = path.join(fixtureRoot, 'source');

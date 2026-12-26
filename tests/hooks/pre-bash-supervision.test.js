@@ -174,8 +174,9 @@ function stallTests() {
 
     assert.ok(readLines(marker).length > 0, `the commit check should have reached git: ${diagnostic(result)}`);
     assert.ok(result.elapsedMs < DEADLINE_MS + STARTUP_ALLOWANCE_MS, diagnostic(result));
-    assert.strictEqual(result.status, 0, diagnostic(result));
-    assert.ok(/bootstrap execution failed: .*(ETIMEDOUT|SIGTERM)/.test(result.stderr), diagnostic(result));
+    // Fork policy: a safety check that cannot finish blocks instead of passing.
+    assert.strictEqual(result.status, 2, diagnostic(result));
+    assert.ok(/BLOCKED: security hook .*could not complete its check .*(ETIMEDOUT|SIGTERM)/.test(result.stderr), diagnostic(result));
   }));
 
   results.push(test('a commit command runs in a supervised child; a plain one stays in-process', () => {

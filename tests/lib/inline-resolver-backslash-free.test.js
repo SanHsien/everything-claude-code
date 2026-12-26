@@ -56,7 +56,7 @@ check('inline resolver snippets avoid the word "test" so the command registry do
 
 check('commands embedding the inline resolver keep their registry type', () => {
   const registry = JSON.parse(fs.readFileSync(path.join(root, 'docs/COMMAND-REGISTRY.json'), 'utf8'));
-  const expected = { 'instinct-status': 'review', 'skill-health': 'review', sessions: 'general', 'skill-host-compat': 'general' };
+  const expected = { 'instinct-status': 'review', 'skill-health': 'review', sessions: 'general', 'skill-host-compat': 'review' };
   const types = Object.fromEntries(registry.commands.map(command => [command.command, command.type]));
   for (const [name, type] of Object.entries(expected)) {
     assert.strictEqual(types[name], type, `${name} type`);

@@ -18,6 +18,7 @@
 
 const assert = require('assert');
 const fs = require('fs');
+const { hasPinnedGrokCommit } = require('./helpers/grok-pin');
 const path = require('path');
 const { readHooksConfig } = require('../scripts/lib/hooks-config');
 
@@ -824,7 +825,7 @@ test('grok marketplace plugin source is a Git URL of the whole repo, not ./', ()
   const trackedAdapter = require('child_process')
     .execFileSync('git', ['ls-files', 'scripts/lib/grok-harness-adapter.js'], { cwd: repoRoot, encoding: 'utf8' })
     .trim();
-  if (trackedAdapter) {
+  if (trackedAdapter && hasPinnedGrokCommit()) {
     require('child_process').execFileSync(
       'git',
       ['show', `${plugin.source.sha}:scripts/lib/grok-harness-adapter.js`],

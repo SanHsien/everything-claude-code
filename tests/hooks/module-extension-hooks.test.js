@@ -34,7 +34,7 @@ function invokeHook(name, root, input, options = {}) {
   let diagnostics = '';
   const execute = (bin, args, spawnOptions) => {
     calls.push({ bin, args: Array.from(args), cwd: spawnOptions.cwd, options: spawnOptions });
-    if (args[0] === 'tsc') {
+    if (runsTsc(bin, args, spawnOptions)) {
       if (options.compilerResult) return options.compilerResult;
       const stdout = extensions.map(extension => `source.${extension}(1,1): error TS2322: Module diagnostic`).join('\n');
       throw Object.assign(new Error('Type check failed'), { stdout, stderr: '' });
@@ -48,7 +48,7 @@ function invokeHook(name, root, input, options = {}) {
       spawnSync: (...args) => {
         try {
           const result = execute(...args);
-          return args[1][0] === 'tsc' && options.compilerResult ? result : { status: 0 };
+          return runsTsc(...args) && options.compilerResult ? result : { status: 0 };
         }
         catch (error) { return { status: 2, stdout: error.stdout, stderr: error.stderr }; }
       },
@@ -108,13 +108,19 @@ function test(name, run) {
 }
 
 // A Windows .cmd shim runs through cmd.exe, which reads each argument from an
-// ECC_LINTER_TOKEN_<n> environment value. Return the argv the shim receives.
+// ECC_LINTER_TOKEN_<n> or ECC_CMD_TOKEN_<n> environment value. Return the argv the shim receives.
 function shimArgv(call) {
   if (!call.options.windowsVerbatimArguments) return [call.bin, ...call.args];
   const env = call.options.env || {};
   const argv = [];
-  for (let index = 0; `ECC_LINTER_TOKEN_${index}` in env; index++) argv.push(env[`ECC_LINTER_TOKEN_${index}`]);
+  const prefix = 'ECC_CMD_TOKEN_0' in env ? 'ECC_CMD_TOKEN_' : 'ECC_LINTER_TOKEN_';
+  for (let index = 0; `${prefix}${index}` in env; index++) argv.push(env[`${prefix}${index}`]);
   return argv;
+}
+
+// npx is a .cmd shim on Windows, so tsc may only show up in the shim's argv.
+function runsTsc(bin, args, options) {
+  return shimArgv({ bin, args, options })[1] === 'tsc';
 }
 
 function assertBatchCalls({ calls }, files) {
