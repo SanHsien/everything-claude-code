@@ -109,18 +109,21 @@ if (require.main === module) {
         }
 
         if (fs.existsSync(path.join(dir, "tsconfig.json"))) {
-          try {
-            // Use npx.cmd on Windows to avoid shell: true which enables command injection
-            const npxBin = process.platform === "win32" ? "npx.cmd" : "npx";
-            execFileSync(npxBin, ["tsc", "--noEmit", "--pretty", "false"], {
-              cwd: dir,
-              encoding: "utf8",
-              stdio: ["pipe", "pipe", "pipe"],
-              timeout: 30000,
-            });
-          } catch (err) {
+          const result = runTsc(dir);
+          if (result.error) {
+            // The check never ran (not installed, cannot launch, timed out):
+            // say so instead of looking like a clean result.
+            console.error("[Hook] TypeScript check was not run: " + result.error.message);
+          } else if (result.status !== 0) {
             // tsc exits non-zero when there are errors — filter to edited file
-            const output = (err.stdout || "") + (err.stderr || "");
+            const output = (result.stdout || "") + (result.stderr || "");
+            if (!/error TS\d+/.test(output)) {
+              const firstLine = output.split("\n").find((line) => line.trim()) || "";
+              console.error(
+                "[Hook] TypeScript check failed without diagnostics (exit " +
+                  result.status + "): " + firstLine.trim(),
+              );
+            }
             // Compute paths that uniquely identify the edited file.
             // tsc output uses paths relative to its cwd (the tsconfig dir),
             // so check for the relative path, absolute path, and original path.
