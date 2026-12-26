@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from markdown_links import (
     markdown_link_targets,
@@ -66,7 +66,7 @@ class Report:
 
 
 def diagnostic(value: object) -> str:
-    return repr(str(value))
+    return repr(value.as_posix() if isinstance(value, PurePath) else str(value))
 
 
 def resolved_within_root(root: Path, path: Path) -> Path | None:
@@ -717,6 +717,9 @@ def check_artifacts(root: Path, roles: dict[str, str], report: Report) -> None:
 
 
 def main() -> int:
+    # A Windows pipe may use a legacy code page that cannot print the check marks.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument(

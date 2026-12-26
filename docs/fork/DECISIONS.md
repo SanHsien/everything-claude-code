@@ -1102,3 +1102,9 @@ Opus 審查判定 fix-first：F1–F5 的原始輸入都擋、無誤擋、測試
 - 上次監看的 30 筆已合併或關閉，移出監看清單。
 - 合併時補上兩個上游新結構會放行的情況：`run-with-flags.js` 改在同一個 process 內執行後，安全檢查以 `process.exit(1)` 結束會跳過判定；`hook-watchdog.js` 逾時一律 exit 0。兩者現在都擋下（exit 2），已有判定時沿用原判定。
 - 本線測試跟著上游規則改的：命令自帶的 git alias 就算展開後無害也擋。
+
+## 2026-12-26：CI 只在 Windows 跑
+
+維護者只使用 Windows（2026-12-22 決定不維護 macOS 與 Linux）。`python-tests`、`security`（含測試的那段）與 `taste-skills` 改在 Windows 跑。搬到 Windows 後發現貢獻審查的安全證據比對把反斜線路徑當成不同檔案；已統一成斜線，並只更新這兩個測試檔在 `source-sha256.json` 的雜湊。文件稽核腳本（`docs-governance`）在 Windows 印出反斜線路徑、遇到舊式字碼頁會當掉，也一併修好。
+
+**重審條件**：要在 Linux 或 macOS 上實際使用時。

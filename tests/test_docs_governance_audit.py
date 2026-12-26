@@ -897,9 +897,21 @@ def test_spine_scope_detects_windows_path_deletion_zone_file(project: Path) -> N
 @pytest.mark.parametrize(
     "value",
     (
-        "ftp://example.com/legacy.py",
+        pytest.param(
+            "ftp://example.com/legacy.py",
+            marks=pytest.mark.skipif(
+                sys.platform.startswith("win"),
+                reason="Windows cannot create a file with this name",
+            ),
+        ),
         "mailto:legacy@example.com",
-        "urn:legacy:parser",
+        pytest.param(
+            "urn:legacy:parser",
+            marks=pytest.mark.skipif(
+                sys.platform.startswith("win"),
+                reason="Windows cannot create a file with this name",
+            ),
+        ),
         pytest.param(
             r"..\legacy.py",
             marks=pytest.mark.skipif(

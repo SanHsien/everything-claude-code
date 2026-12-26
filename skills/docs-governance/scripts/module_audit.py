@@ -51,7 +51,7 @@ def check_modules(
                 f"Module must be a repository-relative directory inside root: {name!r}"
             )
             continue
-        report.ok(f"Selected module: {str(module.relative_to(root))!r}")
+        report.ok(f"Selected module: {module.relative_to(root).as_posix()!r}")
         for role, filename in (("agents", "AGENTS.md"), ("context", "CONTEXT.md")):
             found = False
             for candidate in carrier_candidates(root, module, filename, roles[role]):
@@ -61,7 +61,7 @@ def check_modules(
                 if resolved is None or not resolved.is_file():
                     report.fail(
                         f"Module {role} source must be a repository-contained regular file: "
-                        f"{str(candidate.relative_to(root))!r}"
+                        f"{candidate.relative_to(root).as_posix()!r}"
                     )
                     found = True
                     break
@@ -69,19 +69,19 @@ def check_modules(
                     found = True
                     break
                 sources.add(resolved)
-                source_label = str(candidate.relative_to(root))
+                source_label = candidate.relative_to(root).as_posix()
                 if candidate.parent == module:
                     report.ok(f"Local {role} source: {source_label!r}")
                 else:
                     report.warn(
                         f"Shared {role} candidate: {source_label!r}; "
-                        f"confirm it covers module {str(module.relative_to(root))!r}"
+                        f"confirm it covers module {module.relative_to(root).as_posix()!r}"
                     )
                 found = True
                 break
             if not found:
                 report.warn(
-                    f"No {role} source found for module {str(module.relative_to(root))!r}; "
+                    f"No {role} source found for module {module.relative_to(root).as_posix()!r}; "
                     "review existing rules or glossary before creating a file"
                 )
     check_links(root, sorted(sources), report, skip_templates=False)
