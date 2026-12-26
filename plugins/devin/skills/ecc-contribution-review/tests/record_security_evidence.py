@@ -24,7 +24,9 @@ def validate_report(report: dict, sources: dict[str, str]) -> None:
     expected = {"scanner": "bandit", "version": BANDIT_VERSION, "sha256": sources}
     if report.get("source_provenance") != expected:
         raise ValueError("Bandit source provenance does not match current source content")
-    if set(report.get("metrics", {})) - {"_totals"} != set(sources):
+    # Bandit writes native separators, so Windows reports use backslashes.
+    scanned = {name.replace("\\", "/") for name in report.get("metrics", {})}
+    if scanned - {"_totals"} != set(sources):
         raise ValueError("Bandit scanned inventory does not match source provenance")
 
 

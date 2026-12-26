@@ -70,7 +70,7 @@ class SecurityRegressionTests(unittest.TestCase):
             (ROOT / "tests/security-evidence/source-sha256.json").read_text()
         )
         expected = {
-            str((ROOT / relative).relative_to(repo))
+            (ROOT / relative).relative_to(repo).as_posix()
             for relative in (
                 "scripts/compile_contribution_review.py",
                 "scripts/contribution_review_validation.py",
