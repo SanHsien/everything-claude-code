@@ -12,11 +12,13 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { StringDecoder } = require('string_decoder');
-const { isHookEnabled, isDryRun } = require('../lib/hook-flags');
+const { isHookEnabled, isDryRun, parseBoolean } = require('../lib/hook-flags');
+const { showRecoveryHints } = require('../lib/hooks/recovery-hints');
 const { isBenignStdinPipeError, readStdinRaw: readBoundedStdin, resolveMaxStdin } = require('./hook-input');
+const { installHookWatchdog } = require('./hook-watchdog');
 const { buildPreToolUseAdditionalContext } = require('./pretooluse-visible-output');
 const { createHookContextScanner } = require('./hook-input-limits');
-const { isSafetyHookActive, payloadProblem, resolveSafetyExit, safetyBlock } = require('./safety-hooks');
+const { isSafetyEntrypoint, isSafetyHookActive, payloadProblem, resolveSafetyExit, safetyBlock } = require('./safety-hooks');
 
 const GATEGUARD_HOOKS = new Set([
   'pre:bash:gateguard-fact-force',
@@ -26,7 +28,8 @@ const GATEGUARD_HOOKS = new Set([
 
 const FAIL_CLOSED_ON_TRUNCATION_HOOKS = new Set([
   ...GATEGUARD_HOOKS,
-  'pre:mcp-health-check'
+  'pre:mcp-health-check',
+  'pre:powershell:block-destructive-ops'
 ]);
 
 const MAX_STDIN = resolveMaxStdin(process.env.ECC_HOOK_INPUT_MAX_BYTES, {
@@ -123,14 +126,13 @@ function resolveHookResult(output) {
  * which Claude Code treats as a block); everything else keeps its
  * non-interrupting fallback exit code.
  */
-function exitOnHookFailure(hookId, detail, fallbackExitCode = 0) {
+function hookFailureResult(hookId, detail, fallbackExitCode = 0) {
   if (isSafetyHookActive(hookId)) {
     const block = safetyBlock(hookId, detail);
     writeStderr(block.stderr);
-    exitWithStdout(block.stdout, block.exitCode);
-    return;
+    return { stdout: block.stdout, exitCode: block.exitCode };
   }
-  exitWithStdout('', fallbackExitCode);
+  return { stdout: '', exitCode: fallbackExitCode };
 }
 
 function resolveLegacySpawnStdout(result) {
@@ -153,18 +155,26 @@ function truncatedInputResult(hookId, maxStdin) {
     );
     if (failOpen) return null;
   }
+  // Opt-in hook: only fail closed when the user enabled the hard block.
+  if (hookId === 'pre:powershell:block-destructive-ops'
+    && !parseBoolean(process.env.ECC_BLOCK_DESTRUCTIVE, false)) {
+    return null;
+  }
 
   return {
     stdout: '',
-    stderr: `BLOCKED: Hook input exceeded ${maxStdin} bytes, so ${hookId} could not safely inspect the complete request. Retry with a smaller tool input or explicitly disable this hook.`,
+    stderr: showRecoveryHints()
+      ? `BLOCKED: Hook input exceeded ${maxStdin} bytes, so ${hookId} could not safely inspect the complete request. Retry with a smaller tool input or explicitly disable this hook.`
+      : `BLOCKED: Hook input exceeded ${maxStdin} bytes, so ${hookId} could not safely inspect the complete request. Retry with a smaller tool input.`,
     exitCode: 2
   };
 }
 
 function getPluginRoot() {
-  if (process.env.CLAUDE_PLUGIN_ROOT && process.env.CLAUDE_PLUGIN_ROOT.trim()) {
-    return process.env.CLAUDE_PLUGIN_ROOT;
-  }
+  const configuredRoot = [process.env.CLAUDE_PLUGIN_ROOT, process.env.ECC_PLUGIN_ROOT]
+    .map(value => typeof value === 'string' ? value.trim() : '')
+    .find(Boolean);
+  if (configuredRoot) return configuredRoot;
   return path.resolve(__dirname, '..', '..');
 }
 
@@ -209,10 +219,12 @@ function buildDryRunPreview(hookId, relScriptPath, profilesCsv, raw) {
   return parts.join(' ') + '\n';
 }
 
-async function main() {
-  const [, , hookId, relScriptPath, profilesCsv] = process.argv;
-  const { raw, truncated, hookContext } = await readStdinRaw();
-
+/**
+ * Runs one hook and returns { stdout, exitCode } instead of exiting, so
+ * plugin-hook-bootstrap.js can call it in-process rather than spawning a
+ * second Node process per hook.
+ */
+async function runHook(hookId, relScriptPath, profilesCsv, { raw, truncated, hookContext }) {
   // Oversized payloads: never echo the truncated string — a JSON document
   // cut mid-stream is treated by the harness as a hook failure, blocking the
   // tool call (#2222). Empty stdout + exit 0 means "no opinion", so
@@ -225,20 +237,17 @@ async function main() {
   }
 
   if (!hookId || !relScriptPath) {
-    exitWithStdout('', 0);
-    return;
+    return { stdout: '', exitCode: 0 };
   }
 
   if (!isHookEnabled(hookId, { profiles: profilesCsv })) {
-    exitWithStdout('', 0);
-    return;
+    return { stdout: '', exitCode: 0 };
   }
 
   if (isDryRun()) {
     const preview = buildDryRunPreview(hookId, relScriptPath, profilesCsv, raw);
     process.stderr.write(preview);
-    exitWithStdout('', 0);
-    return;
+    return { stdout: '', exitCode: 0 };
   }
 
   const pluginRoot = getPluginRoot();
@@ -248,21 +257,18 @@ async function main() {
   // Prevent path traversal outside the plugin root
   if (!scriptPath.startsWith(resolvedRoot + path.sep)) {
     process.stderr.write(`[Hook] Path traversal rejected for ${hookId}: ${scriptPath}\n`);
-    exitOnHookFailure(hookId, 'script path escapes the plugin root');
-    return;
+    return hookFailureResult(hookId, 'script path escapes the plugin root');
   }
 
   if (!fs.existsSync(scriptPath)) {
     process.stderr.write(`[Hook] Script not found for ${hookId}: ${scriptPath}\n`);
-    exitOnHookFailure(hookId, 'hook script not found');
-    return;
+    return hookFailureResult(hookId, 'hook script not found');
   }
 
   const truncationBlock = truncated ? truncatedInputResult(hookId, MAX_STDIN) : null;
   if (truncationBlock) {
     writeStderr(truncationBlock.stderr);
-    exitWithStdout(truncationBlock.stdout, truncationBlock.exitCode);
-    return;
+    return { stdout: truncationBlock.stdout, exitCode: truncationBlock.exitCode };
   }
 
   // Security hooks need a complete, well-formed request. An input they cannot
@@ -271,8 +277,7 @@ async function main() {
   if (!truncated && isSafetyHookActive(hookId)) {
     const problem = payloadProblem(raw);
     if (problem) {
-      exitOnHookFailure(hookId, problem);
-      return;
+      return hookFailureResult(hookId, problem);
     }
   }
 
@@ -321,12 +326,11 @@ async function main() {
         ...(truncated ? hookContext : {})
       });
       const result = resolveHookResult(output);
-      exitWithStdout(sanitizeEcho(result.stdout), result.exitCode);
+      return { stdout: sanitizeEcho(result.stdout), exitCode: result.exitCode };
     } catch (runErr) {
       process.stderr.write(`[Hook] run() error for ${hookId}: ${runErr.message}\n`);
-      exitOnHookFailure(hookId, `run() threw: ${runErr.message}`);
+      return hookFailureResult(hookId, `run() threw: ${runErr.message}`);
     }
-    return;
   }
 
   // Legacy path: spawn a child Node process for hooks without run() export
@@ -342,8 +346,7 @@ async function main() {
   const remaining = deadline - Date.now();
   if (remaining <= 0) {
     writeStderr(`[Hook] lifecycle time budget exhausted for ${hookId}; skipping legacy hook`);
-    exitOnHookFailure(hookId, 'lifecycle time budget exhausted');
-    return;
+    return hookFailureResult(hookId, 'lifecycle time budget exhausted');
   }
   const result = spawnSync(process.execPath, [scriptPath], {
     input: raw,
@@ -369,26 +372,39 @@ async function main() {
     // non-blocking error to Claude Code.
     const verdict = resolveSafetyExit(result, hookId);
     if (verdict.exitCode === 2 && verdict.stderr) writeStderr(verdict.stderr);
-    exitWithStdout(legacyStdout, verdict.exitCode);
-    return;
+    return { stdout: legacyStdout, exitCode: verdict.exitCode };
   }
 
   if (!isBenignStdinPipeError(result) && (result.error || result.signal || result.status === null)) {
     const failureDetail = result.error ? result.error.message : result.signal ? `terminated by signal ${result.signal}` : 'missing exit status';
     writeStderr(`[Hook] legacy hook execution failed for ${hookId}: ${failureDetail}`);
-    exitWithStdout(legacyStdout, 1);
-    return;
+    return { stdout: legacyStdout, exitCode: 1 };
   }
 
-  exitWithStdout(legacyStdout, Number.isInteger(result.status) ? result.status : 0);
+  return { stdout: legacyStdout, exitCode: Number.isInteger(result.status) ? result.status : 0 };
 }
 
-main().catch(err => {
-  process.stderr.write(`[Hook] run-with-flags error: ${err.message}\n`);
-  const hookId = process.argv[2];
-  if (isSafetyHookActive(hookId)) {
-    process.stderr.write(`${safetyBlock(hookId, `runner error: ${err.message}`).stderr}\n`);
-    process.exit(2);
-  }
-  process.exit(0);
-});
+async function main() {
+  const [, , hookId, relScriptPath, profilesCsv] = process.argv;
+  const input = await readStdinRaw();
+  const result = await runHook(hookId, relScriptPath, profilesCsv, input);
+  exitWithStdout(result.stdout, result.exitCode);
+}
+
+if (require.main === module) {
+  installHookWatchdog({
+    label: 'run-with-flags',
+    undecidedExitCode: isSafetyEntrypoint('scripts/hooks/run-with-flags.js', process.argv.slice(2)) ? 2 : 0,
+  });
+  main().catch(err => {
+    process.stderr.write(`[Hook] run-with-flags error: ${err.message}\n`);
+    const hookId = process.argv[2];
+    if (isSafetyHookActive(hookId)) {
+      process.stderr.write(`${safetyBlock(hookId, `runner error: ${err.message}`).stderr}\n`);
+      process.exit(2);
+    }
+    process.exit(0);
+  });
+}
+
+module.exports = { runHook };

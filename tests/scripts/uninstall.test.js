@@ -46,13 +46,23 @@ function writeState(filePath, options) {
   return state;
 }
 
+function fixtureHomeEnv(homeDir) {
+  const configHome = path.join(homeDir, '.config');
+  return {
+    HOME: homeDir,
+    USERPROFILE: homeDir,
+    CLAUDE_CONFIG_DIR: path.join(homeDir, '.claude'),
+    CODEX_HOME: path.join(homeDir, '.codex'),
+    XDG_CONFIG_HOME: configHome,
+    OPENCODE_CONFIG_DIR: path.join(configHome, 'opencode'),
+  };
+}
+
 function run(args = [], options = {}) {
   const inheritedEnv = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => key !== 'ECC_DRY_RUN' && key !== 'CODEX_HOME')
   );
-  const homeEnv = options.homeDir
-    ? { HOME: options.homeDir, USERPROFILE: options.homeDir, CODEX_HOME: path.join(options.homeDir, '.codex') }
-    : {};
+  const homeEnv = options.homeDir ? fixtureHomeEnv(options.homeDir) : {};
   const env = { ...inheritedEnv, ...(options.env || {}), ...homeEnv };
 
   try {
@@ -99,10 +109,7 @@ function runTests() {
     try {
       const installStdout = execFileSync('node', [INSTALL_SCRIPT, '--target', 'cursor', 'typescript', '--enable-hooks'], {
         cwd: projectRoot,
-        env: {
-          ...process.env,
-          HOME: homeDir,
-        },
+        env: { ...process.env, ...fixtureHomeEnv(homeDir) },
         encoding: 'utf8',
         stdio: ['pipe', 'pipe', 'pipe'],
         timeout: CLI_TIMEOUT_MS,
@@ -132,6 +139,66 @@ function runTests() {
     }
   })) passed++; else failed++;
 
+  if (test('uninstall removes every managed hook when two modules share settings.json', () => {
+    const homeDir = createTempDir('uninstall-shared-settings-home-');
+    const projectRoot = createTempDir('uninstall-shared-settings-project-');
+    const claudeRoot = path.join(homeDir, '.claude');
+    const settingsPath = path.join(claudeRoot, 'settings.json');
+    const statePath = path.join(claudeRoot, 'ecc', 'install-state.json');
+
+    try {
+      execFileSync(
+        'node',
+        [INSTALL_SCRIPT, '--target', 'claude', '--modules', 'hooks-runtime,config-health', '--enable-hooks'],
+        {
+          cwd: projectRoot,
+          env: { ...process.env, ...fixtureHomeEnv(homeDir) },
+          encoding: 'utf8',
+          stdio: ['pipe', 'pipe', 'pipe'],
+          timeout: CLI_TIMEOUT_MS,
+        }
+      );
+      const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+      const settingsOperations = state.operations.filter(operation => (
+        operation.kind === 'update-claude-settings'
+      ));
+      // Each module's settings contribution must keep its own record; keyed by
+      // destination alone, one overwrites the other and its hooks leak.
+      assert.strictEqual(settingsOperations.length, 2,
+        `expected one settings record per hook-shipping module, got ${JSON.stringify(
+          settingsOperations.map(operation => operation.moduleId)
+        )}`);
+      const managedIds = new Set(settingsOperations
+        .flatMap(operation => Object.values(operation.managedHooks || {}))
+        .flat()
+        .map(entry => entry.id));
+      assert.ok(managedIds.has('config-health:session-start'),
+        'the config-health hook must be recorded');
+      assert.ok(managedIds.has('session:start'),
+        'the runtime SessionStart hook must be recorded');
+
+      const uninstallResult = run(['--target', 'claude'], {
+        cwd: projectRoot,
+        homeDir,
+      });
+      assert.strictEqual(uninstallResult.code, 0, uninstallResult.stderr);
+      assert.ok(!fs.existsSync(statePath), 'uninstall must remove the install-state record');
+
+      const settings = fs.existsSync(settingsPath)
+        ? JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
+        : {};
+      const remainingIds = Object.values(settings.hooks || {})
+        .flat()
+        .map(entry => entry.id);
+      const leaked = remainingIds.filter(id => managedIds.has(id));
+      assert.deepStrictEqual(leaked, [],
+        `uninstall left managed hooks behind in settings.json: ${leaked.join(', ')}`);
+    } finally {
+      cleanup(homeDir);
+      cleanup(projectRoot);
+    }
+  })) passed++; else failed++;
+
   if (test('uninstalls the project hook module boundary and preserves user Claude package data', () => {
     const homeDir = createTempDir('uninstall-claude-project-esm-home-');
     const projectRoot = createTempDir('uninstall-claude-project-esm-');
@@ -155,11 +222,7 @@ function runTests() {
         [INSTALL_SCRIPT, '--target', 'claude-project', '--modules', 'hooks-runtime', '--enable-hooks'],
         {
           cwd: projectRoot,
-          env: {
-            ...process.env,
-            HOME: homeDir,
-            USERPROFILE: homeDir,
-          },
+          env: { ...process.env, ...fixtureHomeEnv(homeDir) },
           encoding: 'utf8',
           stdio: ['pipe', 'pipe', 'pipe'],
           timeout: CLI_TIMEOUT_MS,
@@ -548,6 +611,120 @@ function runTests() {
     } finally {
       cleanup(homeDir);
       cleanup(projectRoot);
+    }
+  })) passed++; else failed++;
+
+  if (test('keeps OpenCode installations outside the temporary home untouched', () => {
+    const homeDir = createTempDir('uninstall-home-');
+    const projectRoot = createTempDir('uninstall-project-');
+    const externalRoot = createTempDir('uninstall-external-config-');
+
+    try {
+      const targetRoot = path.join(fs.realpathSync(externalRoot), 'opencode');
+      const statePath = path.join(targetRoot, 'ecc-install-state.json');
+      const managedPath = path.join(targetRoot, 'managed.md');
+      const content = 'external managed file\n';
+      fs.mkdirSync(targetRoot);
+      fs.writeFileSync(managedPath, content);
+      writeState(statePath, {
+        adapter: { id: 'opencode-home', target: 'opencode', kind: 'home' },
+        targetRoot,
+        installStatePath: statePath,
+        request: {
+          profile: null,
+          modules: ['commands-core'],
+          includeComponents: [],
+          excludeComponents: [],
+          legacyLanguages: [],
+          legacyMode: false,
+        },
+        resolution: { selectedModules: ['commands-core'], skippedModules: [] },
+        operations: [{
+          kind: 'copy-file',
+          moduleId: 'commands-core',
+          sourceRelativePath: 'commands/plan.md',
+          destinationPath: managedPath,
+          strategy: 'preserve-relative-path',
+          ownership: 'managed',
+          scaffoldOnly: false,
+          contentSha256: crypto.createHash('sha256').update(content).digest('hex'),
+        }],
+        source: {
+          repoVersion: CURRENT_PACKAGE_VERSION,
+          repoCommit: 'abc123',
+          manifestVersion: CURRENT_MANIFEST_VERSION,
+        },
+      });
+      const originalState = fs.readFileSync(statePath, 'utf8');
+
+      for (const env of [
+        { OPENCODE_CONFIG_DIR: targetRoot, XDG_CONFIG_HOME: externalRoot },
+        { OPENCODE_CONFIG_DIR: '', XDG_CONFIG_HOME: externalRoot },
+      ]) {
+        const result = run([], { cwd: projectRoot, homeDir, env });
+        assert.strictEqual(result.code, 0, result.stderr);
+        assert.ok(result.stdout.includes('No ECC install-state files found'), result.stdout);
+        assert.strictEqual(fs.readFileSync(managedPath, 'utf8'), content);
+        assert.strictEqual(fs.readFileSync(statePath, 'utf8'), originalState);
+      }
+    } finally {
+      cleanup(homeDir);
+      cleanup(projectRoot);
+      cleanup(externalRoot);
+    }
+  })) passed++; else failed++;
+
+  if (test('keeps a Claude installation in an inherited CLAUDE_CONFIG_DIR untouched', () => {
+    const homeDir = createTempDir('uninstall-home-');
+    const projectRoot = createTempDir('uninstall-project-');
+    const targetRoot = fs.realpathSync(createTempDir('uninstall-external-claude-'));
+
+    try {
+      const statePath = path.join(targetRoot, 'ecc', 'install-state.json');
+      const managedPath = path.join(targetRoot, 'commands', 'plan.md');
+      const content = 'external managed file\n';
+      fs.mkdirSync(path.dirname(managedPath), { recursive: true });
+      fs.writeFileSync(managedPath, content);
+      writeState(statePath, {
+        adapter: { id: 'claude-home', target: 'claude', kind: 'home' },
+        targetRoot,
+        installStatePath: statePath,
+        request: {
+          profile: null,
+          modules: ['commands-core'],
+          includeComponents: [],
+          excludeComponents: [],
+          legacyLanguages: [],
+          legacyMode: false,
+        },
+        resolution: { selectedModules: ['commands-core'], skippedModules: [] },
+        operations: [{
+          kind: 'copy-file',
+          moduleId: 'commands-core',
+          sourceRelativePath: 'commands/plan.md',
+          destinationPath: managedPath,
+          strategy: 'preserve-relative-path',
+          ownership: 'managed',
+          scaffoldOnly: false,
+          contentSha256: crypto.createHash('sha256').update(content).digest('hex'),
+        }],
+        source: {
+          repoVersion: CURRENT_PACKAGE_VERSION,
+          repoCommit: 'abc123',
+          manifestVersion: CURRENT_MANIFEST_VERSION,
+        },
+      });
+      const originalState = fs.readFileSync(statePath, 'utf8');
+
+      const result = run([], { cwd: projectRoot, homeDir, env: { CLAUDE_CONFIG_DIR: targetRoot } });
+      assert.strictEqual(result.code, 0, result.stderr);
+      assert.ok(result.stdout.includes('No ECC install-state files found'), result.stdout);
+      assert.strictEqual(fs.readFileSync(managedPath, 'utf8'), content);
+      assert.strictEqual(fs.readFileSync(statePath, 'utf8'), originalState);
+    } finally {
+      cleanup(homeDir);
+      cleanup(projectRoot);
+      cleanup(targetRoot);
     }
   })) passed++; else failed++;
 

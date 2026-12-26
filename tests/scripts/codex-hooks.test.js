@@ -45,24 +45,54 @@ function cleanup(dirPath) {
   fs.rmSync(dirPath, { recursive: true, force: true });
 }
 
+function pathEnvironmentKey(env) {
+  return Object.keys(env).find(key => key === 'PATH')
+    || (process.platform === 'win32'
+      ? Object.keys(env).find(key => key.toLowerCase() === 'path')
+      : undefined);
+}
+
 function resolveBashExecutable(env = process.env) {
-  return env.BASH_PATH
-    || (process.platform === 'win32' && fs.existsSync('C:\\Program Files\\Git\\bin\\bash.exe')
-      ? 'C:\\Program Files\\Git\\bin\\bash.exe'
-      : fs.existsSync('/bin/bash')
-        ? '/bin/bash'
-        : 'bash');
+  if (env.BASH_PATH) return env.BASH_PATH;
+  const pathKey = pathEnvironmentKey(env);
+  const executable = process.platform === 'win32' ? 'bash.exe' : 'bash';
+  for (const dir of (pathKey ? env[pathKey] || '' : '').split(path.delimiter).filter(Boolean)) {
+    const candidate = path.resolve(dir.replace(/^"(.*)"$/, '$1'), executable);
+    try {
+      if (!fs.statSync(candidate).isFile()) continue;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // Keep searching when a PATH directory is absent or inaccessible.
+    }
+  }
+  const conventional = process.platform === 'win32'
+    ? ['C:\\Program Files\\Git\\bin\\bash.exe', '/bin/bash']
+    : ['/bin/bash'];
+  return conventional.find(candidate => fs.existsSync(candidate)) || 'bash';
+}
+
+function makeBashEnvironment(env, preservePath) {
+  const inherited = preservePath ? process.env : {};
+  const merged = { ...inherited, ...env };
+  if (process.platform !== 'win32') return merged;
+  const source = pathEnvironmentKey(env) ? env : inherited;
+  const pathKey = pathEnvironmentKey(source);
+  if (!pathKey) return merged;
+  return {
+    ...Object.fromEntries(Object.entries(merged).filter(([key]) => key.toLowerCase() !== 'path')),
+    PATH: source[pathKey],
+  };
 }
 
 function runBash(
   scriptPath,
   { args = [], env = {}, cwd = repoRoot, input = undefined, preservePath = true } = {},
 ) {
-  const effectiveEnv = {
-    ...(preservePath ? process.env : {}),
-    ...env,
-  };
-  const bash = resolveBashExecutable(effectiveEnv);
+  // Resolve the interpreter before hiding host tools from hermetic fixtures.
+  // An explicit override must still fail visibly if it cannot be started.
+  const bash = env.BASH_PATH || resolveBashExecutable(process.env);
+  const effectiveEnv = makeBashEnvironment(env, preservePath);
   return spawnSync(bash, [scriptPath, ...args], {
     cwd,
     env: effectiveEnv,
@@ -156,6 +186,7 @@ if (
     const tempDir = createTempDir('ecc-missing-bash-');
     try {
       const missingBash = path.join(tempDir, 'bash');
+      assert.strictEqual(resolveBashExecutable({ ...process.env, BASH_PATH: missingBash }), missingBash);
       const result = runBash(prePushHook, { env: { BASH_PATH: missingBash } });
       assert.strictEqual(result.error?.code, 'ENOENT');
     } finally {
@@ -164,6 +195,85 @@ if (
   })
 )
   passed++;
+else failed++;
+
+if (
+  test('Bash environment keeps only the explicit fixture PATH', () => {
+    const pathKey = process.platform === 'win32' ? 'Path' : 'PATH';
+    const isolated = makeBashEnvironment({ [pathKey]: 'FIXTURE_ONLY' }, false);
+    assert.deepStrictEqual(isolated, { PATH: 'FIXTURE_ONLY' });
+    const inherited = makeBashEnvironment({ [pathKey]: 'FIXTURE_ONLY' }, true);
+    const pathKeys = Object.keys(inherited).filter(key => process.platform === 'win32'
+      ? key.toLowerCase() === 'path' : key === 'PATH');
+    assert.deepStrictEqual(pathKeys, ['PATH']);
+    assert.strictEqual(inherited.PATH, 'FIXTURE_ONLY');
+  })
+) passed++;
+else failed++;
+
+if (
+  test('resolves portable Bash from PATH entries containing spaces', () => {
+    const tempDir = createTempDir('ecc-portable-bash-');
+    try {
+      const executable = process.platform === 'win32' ? 'bash.exe' : 'bash';
+      const actualBash = resolveBashExecutable(process.env);
+      assert.ok(path.isAbsolute(actualBash) && fs.statSync(actualBash).isFile(), 'a real Bash is required');
+      const portableDir = path.join(tempDir, 'portable bash tools');
+      fs.mkdirSync(portableDir);
+      const portableBash = path.join(portableDir, executable);
+      // Resolver-only fixture: do not launch this copy without its MSYS DLLs.
+      fs.copyFileSync(actualBash, portableBash);
+      const unusableDir = path.join(tempDir, 'unusable');
+      fs.mkdirSync(unusableDir);
+      const unusableBash = path.join(unusableDir, executable);
+      if (process.platform === 'win32') fs.mkdirSync(unusableBash);
+      else fs.writeFileSync(unusableBash, 'not executable', { mode: 0o600 });
+      for (const key of process.platform === 'win32' ? ['PATH', 'Path'] : ['PATH']) {
+        assert.strictEqual(resolveBashExecutable({ [key]: portableDir }), portableBash);
+        assert.strictEqual(resolveBashExecutable({ [key]: `${unusableDir}${path.delimiter}${portableDir}` }), portableBash);
+      }
+    } finally {
+      cleanup(tempDir);
+    }
+  })
+) passed++;
+else failed++;
+
+if (
+  test('hermetic pre-push starts Bash without exposing ambient package managers', () => {
+    const tempDir = createTempDir('ecc-ambient-pm-');
+    const pathKey = Object.keys(process.env).find(key => key.toLowerCase() === 'path') || 'PATH';
+    const previousPath = process.env[pathKey];
+    try {
+      for (const name of ['corepack', 'pnpm']) {
+        writeExecutable(path.join(tempDir, name), '#!/bin/sh\nprintf "HOST_TOOL_LEAK\\n" >&2\nexit 93\n');
+      }
+      process.env[pathKey] = `${tempDir}${path.delimiter}${previousPath || ''}`;
+      const probe = path.join(tempDir, 'probe.sh');
+      fs.writeFileSync(probe, 'command -v corepack && command -v pnpm\n');
+      const visible = runBash(probe);
+      assert.ifError(visible.error);
+      assert.strictEqual(visible.status, 0, visible.stderr);
+      // MSYS may expose TEMP as /tmp rather than /c/...; the unique fixture
+      // directory and tool names must still identify our ambient stubs.
+      assert.deepStrictEqual(visible.stdout.trim().split(/\r?\n/)
+        .map(file => file.replaceAll('\\', '/').split('/').slice(-2).join('/')), [
+        `${path.basename(tempDir)}/corepack`,
+        `${path.basename(tempDir)}/pnpm`,
+      ]);
+      const { result, calls } = runHermeticPrePush({ includeCorepack: false, includePnpm: false });
+      assert.ifError(result.error);
+      assert.strictEqual(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /pnpm.*(?:resolve|found)/i);
+      assert.doesNotMatch(result.stdout + result.stderr, /HOST_TOOL_LEAK/);
+      assert.deepStrictEqual(calls, []);
+    } finally {
+      if (previousPath === undefined) delete process.env[pathKey];
+      else process.env[pathKey] = previousPath;
+      cleanup(tempDir);
+    }
+  })
+) passed++;
 else failed++;
 
 function runHermeticPreCommit({ content = 'safe text\n', filename = 'sample.txt', scanner = false, env = {} } = {}) {
@@ -185,7 +295,7 @@ function runHermeticPreCommit({ content = 'safe text\n', filename = 'sample.txt'
     assert.strictEqual(initialized.status, 0, initialized.stderr?.toString());
     if (content !== null) {
       fs.writeFileSync(path.join(tempDir, filename), content);
-      const staged = spawnSync('git', ['add', '--', filename], { cwd: tempDir, env: hookEnv });
+      const staged = spawnSync('git', ['--literal-pathspecs', 'add', '--', filename], { cwd: tempDir, env: hookEnv });
       assert.strictEqual(staged.status, 0, staged.stderr?.toString());
     }
     // Synthetic scanners drain staged input before returning so pipefail sees their intended status.
@@ -223,12 +333,34 @@ ${scanner === 'real' ? '' : 'cat >/dev/null; '}${scanner === 'real' ? '"$rg_path
   }
 }
 
+// The real-scanner cases need an rg binary with PCRE2, which CI installs and verifies with
+// this same probe (see ci.yml). Without one, skip them on a developer machine and keep the
+// hard failure in CI. Like the fixture, the probe inherits only PATH, so settings such as
+// BASH_ENV or RIPGREP_CONFIG_PATH cannot make it disagree with the fixture.
+const hasRipgrep = spawnSync(
+  resolveBashExecutable(),
+  ['-c', `printf 'ecc-pcre2-probe\\n' | "$(type -P rg)" --pcre2 -- '^ecc-pcre2-probe$'`],
+  { stdio: 'ignore', env: makeBashEnvironment({ PATH: process.env.PATH }, false) },
+).status === 0;
+const skipRealScanner = !hasRipgrep && !process.env.CI;
+
 for (const [name, options, status, diagnostic] of [
   ['blocks safe staged text when ripgrep is missing', {}, 1, /ripgrep.*required/i],
   ['blocks a staged token when ripgrep is missing', { content: `token = "ghp_${'a'.repeat(36)}"\n` }, 1, /ripgrep.*required/i],
+  ['blocks a non-ASCII file name when ripgrep is missing', { filename: 'café.txt' }, 1, /ripgrep.*required/i],
   ['allows a successful scan with no findings', { scanner: true }, 0, null],
   ['blocks a finding reported by an invoked scanner', { scanner: 'finding' }, 1, /Potential secret detected/],
   ['blocks an invoked scanner error', { scanner: 'error' }, 1, /scanner failed.*exit 2/i],
+  ['blocks a finding in a non-ASCII file name', { scanner: 'finding', filename: 'café.txt' }, 1, /Potential secret detected \(.+\) in café\.txt/],
+  ['blocks a finding on an added line that starts with "++ "', { scanner: 'finding', content: '++ token\n' }, 1, /Potential secret detected/],
+  // Git config from the environment, as if the user had set it globally.
+  ['blocks a finding when Git always colors its output', { scanner: 'finding', env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'color.ui', GIT_CONFIG_VALUE_0: 'always' } }, 1, /Potential secret detected/],
+  ['blocks a finding when Git uses an external diff tool', { scanner: 'finding', env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.external', GIT_CONFIG_VALUE_0: 'echo external diff' } }, 1, /Potential secret detected/],
+  // Windows file names cannot contain '"' or ':'.
+  ...(process.platform === 'win32' ? [] : [
+    ['blocks a finding in a file name with a double quote', { scanner: 'finding', filename: 'say "hi".txt' }, 1, /Potential secret detected \(.+\) in say "hi"\.txt/],
+    ['blocks a finding in a file name that looks like pathspec magic', { scanner: 'finding', filename: ':notes.txt' }, 1, /Potential secret detected \(.+\) in :notes\.txt/],
+  ]),
   ['allows safe text through the real scanner', { scanner: 'real' }, 0, null],
   ['blocks a token through the real scanner', { scanner: 'real', content: `token = "ghp_${'a'.repeat(36)}"\n` }, 1, /Potential secret detected/],
   ['blocks a private key through the real scanner', { scanner: 'real', content: '-----BEGIN PRIVATE KEY-----\n' }, 1, /private key block/],
@@ -238,6 +370,10 @@ for (const [name, options, status, diagnostic] of [
   ['preserves the pre-commit bypass warning', { env: { ECC_SKIP_PRECOMMIT: '1' } }, 0, /hook bypassed via env/],
   ['preserves the global bypass warning', { env: { ECC_SKIP_GIT_HOOKS: '1' } }, 0, /hook bypassed via env/],
 ]) {
+  if (options.scanner === 'real' && skipRealScanner) {
+    console.log(`  - pre-commit ${name} (skipped: no ripgrep with PCRE2 on PATH)`);
+    continue;
+  }
   if (test(`pre-commit ${name}`, () => {
     const result = runHermeticPreCommit(options);
     assert.strictEqual(result.status, status, `${result.stdout}\n${result.stderr}`);
@@ -255,6 +391,8 @@ function runHermeticPrePush({
   failScript = null,
   includeCorepack = true,
   includePnpm = false,
+  recordedTools = [],
+  lockFile = 'pnpm-lock.yaml',
   audit = false,
   runChecks = true,
 } = {}) {
@@ -272,19 +410,24 @@ ${corepack ? 'shift' : ':'}
 shift
 test "$1" != "${failScript || '__never__'}"
 }`;
+  const recordingStub = name => `${name}() {
+printf '%s\\n' "${name} $*" >> "${toBashPath(callsPath)}"
+}`;
   fs.writeFileSync(
     bashEnv,
     `git() { return 0; }
 node() { "${toBashPath(process.execPath)}" "$@"; }
 ${includeCorepack ? functionStub('corepack', true) : ''}
 ${includePnpm ? functionStub('pnpm', false) : ''}
+${recordedTools.map(recordingStub).join('\n')}
 `,
   );
-  fs.writeFileSync(path.join(projectDir, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
+  const pnpmProject = lockFile === 'pnpm-lock.yaml';
+  fs.writeFileSync(path.join(projectDir, lockFile), pnpmProject ? 'lockfileVersion: 9\n' : '');
   const initialized = spawnSync('git', ['init', '--quiet'], { cwd: projectDir });
   assert.strictEqual(initialized.status, 0, initialized.stderr?.toString());
   writeJson(path.join(projectDir, 'package.json'), {
-    packageManager: 'pnpm@11.9.0',
+    ...(pnpmProject ? { packageManager: 'pnpm@11.9.0' } : {}),
     scripts: { lint: 'x', typecheck: 'x', test: 'x', build: 'x' },
   });
   const result = runBash(prePushHook, {
@@ -406,10 +549,58 @@ if (
   passed++;
 else failed++;
 
+// Bun 1.2 and later write the text lockfile bun.lock; older releases wrote bun.lockb.
+for (const lockFile of ['bun.lock', 'bun.lockb']) {
+  if (
+    test(`pre-push runs the checks and the audit with Bun when the project has ${lockFile}`, () => {
+      const { result, calls } = runHermeticPrePush({
+        includeCorepack: false,
+        recordedTools: ['bun', 'npm'],
+        lockFile,
+        audit: true,
+      });
+      assert.strictEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
+      assert.deepStrictEqual(calls, [
+        'bun run lint',
+        'bun run typecheck',
+        'bun run test',
+        'bun run build',
+        'bun audit',
+      ]);
+    })
+  )
+    passed++;
+  else failed++;
+}
+
 function writeExecutable(filePath, body) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, body);
   fs.chmodSync(filePath, 0o755);
+}
+
+function prepareTrackedJunctionVenv(projectDir, record) {
+  const python = path.join(projectDir, 'bin', 'python');
+  const venv = path.join(projectDir, '.venv');
+  writeExecutable(python, `#!/bin/sh\n${record}\nexit 0\n`);
+  fs.symlinkSync(projectDir, venv, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.ok(fs.lstatSync(venv).isSymbolicLink());
+  assert.strictEqual(fs.realpathSync(venv), fs.realpathSync(projectDir));
+  assert.strictEqual(fs.realpathSync(path.join(venv, 'bin', 'python')), fs.realpathSync(python));
+
+  const git = (args, input = undefined) => {
+    const result = spawnSync('git', args, { cwd: projectDir, encoding: 'utf8', input });
+    assert.strictEqual(result.status, 0, result.error?.message || result.stderr);
+    return result.stdout;
+  };
+  git(['add', '-f', '--', 'bin/python']);
+  const oid = git(['hash-object', '-w', '--stdin'], '.').trim();
+  // A junction must not be staged with git add: register the symlink blob in
+  // this disposable repository's index without replacing the physical junction.
+  git(['update-index', '--add', '--cacheinfo', '120000', oid, '.venv']);
+  assert.strictEqual(git(['ls-files', '--stage', '--', '.venv']), `120000 ${oid} 0\t.venv\n`);
+  assert.strictEqual(git(['cat-file', 'blob', oid]), '.');
+  assert.strictEqual(git(['ls-files', '--error-unmatch', '--', 'bin/python']), 'bin/python\n');
 }
 
 // The Python arm of the hook, exercised without a real interpreter: the stubs
@@ -421,6 +612,7 @@ function runHermeticPythonPrePush({
   trackVenv = false,
   trackedVenvBasename = 'python',
   trackedSymlinkVenv = false,
+  trackedJunctionVenv = false,
   pytestCmd = null,
   overrideStub = false,
   pathPytestVersionLine = null,
@@ -437,6 +629,15 @@ function runHermeticPythonPrePush({
   // how a test tells a preserved path from a split one, and a command that was run
   // once from one the hook probed first.
   const record = `printf '%s\\n' "$0|$*" >> "${toBashPath(callsPath)}"`;
+
+  if (trackedJunctionVenv) {
+    try {
+      prepareTrackedJunctionVenv(projectDir, record);
+    } catch (error) {
+      cleanup(tempDir);
+      throw error;
+    }
+  }
 
   // A tracked venv has to live inside the repository to be trackable at all, and is
   // found by directory-name discovery rather than by VIRTUAL_ENV.
@@ -565,6 +766,17 @@ if (
     const run = runHermeticPythonPrePush({ trackedSymlinkVenv: true });
     if (!run) return;
     const { result, calls } = run;
+    assert.strictEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.deepStrictEqual(calls, [], JSON.stringify(calls));
+    assert.match(result.stdout, /the repository ships it/);
+  })
+)
+  passed++;
+else failed++;
+
+if (
+  test('pre-push refuses a tracked interpreter through a junction with Git index mode 120000', () => {
+    const { result, calls } = runHermeticPythonPrePush({ trackedJunctionVenv: true });
     assert.strictEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.deepStrictEqual(calls, [], JSON.stringify(calls));
     assert.match(result.stdout, /the repository ships it/);
@@ -1037,7 +1249,7 @@ if (
       const missingPath = path.join(tempDir, 'missing-config.toml');
       const missing = runNode(mergeMcpConfigScript, [missingPath], deterministicPackageEnv);
       assert.strictEqual(missing.status, 1);
-      assert.match(missing.stderr, /Config file not found/);
+      assert.match(missing.stderr, /Could not read/);
 
       const invalidPath = path.join(tempDir, 'invalid-config.toml');
       fs.writeFileSync(invalidPath, '[mcp_servers.github\n');
@@ -1092,13 +1304,13 @@ if (
       const merged = fs.readFileSync(configPath, 'utf8');
       const parsed = TOML.parse(merged);
       assert.strictEqual(parsed.mcp_servers['chrome-devtools'].command, 'npx');
-      assert.deepStrictEqual(parsed.mcp_servers['chrome-devtools'].args, ['chrome-devtools-mcp@1.10.1']);
+      assert.deepStrictEqual(parsed.mcp_servers['chrome-devtools'].args, ['chrome-devtools-mcp@1.15.0']);
       const rootMcp = JSON.parse(fs.readFileSync(path.join(repoRoot, '.mcp.json'), 'utf8'));
       const rootPackages = rootMcp.mcpServers['chrome-devtools'].args.filter(arg =>
         arg.startsWith('chrome-devtools-mcp@'));
       assert.deepStrictEqual(rootPackages, parsed.mcp_servers['chrome-devtools'].args,
         'root MCP and generated Codex TOML must use the same connector pin');
-      assert.deepStrictEqual(rootPackages, ['chrome-devtools-mcp@1.10.1']);
+      assert.deepStrictEqual(rootPackages, ['chrome-devtools-mcp@1.15.0']);
       assert.strictEqual(parsed.mcp_servers['chrome-devtools'].startup_timeout_sec, 30);
       // No retired server may be (re-)emitted — exa's url form broke Codex (#2224).
       assert.strictEqual(parsed.mcp_servers.exa, undefined);
@@ -1128,10 +1340,10 @@ if (
       'command = "npx"',
       'args = ["chrome-devtools-mcp@latest", "--custom-browser-argument"]',
       'startup_timeout_sec = 75',
-      '[mcp_servers.chrome-devtools.env]',
+      '  [ mcp_servers."chrome-devtools".env ]',
       'CUSTOM_BROWSER_SETTING = "preserve-until-explicit-refresh"',
       '',
-      '[mcp_servers.user_tool]',
+      '  [mcp_servers.user_tool] # keep this server',
       'command = "custom-launcher"',
       'args = ["--user-setting"]',
       '',
@@ -1149,12 +1361,86 @@ if (
       const refreshed = runNode(mergeMcpConfigScript, [configPath, '--update-mcp'], deterministicPackageEnv);
       assert.strictEqual(refreshed.status, 0, `${refreshed.stdout}\n${refreshed.stderr}`);
       assert.match(refreshed.stdout, /\[update\] mcp_servers\.chrome-devtools/);
-      const updated = TOML.parse(fs.readFileSync(configPath, 'utf8'));
+      const updatedText = fs.readFileSync(configPath, 'utf8');
+      const updated = TOML.parse(updatedText);
       assert.deepStrictEqual(updated.mcp_servers['chrome-devtools'], {
-        command: 'npx', args: ['chrome-devtools-mcp@1.10.1'], startup_timeout_sec: 30,
+        command: 'npx', args: ['chrome-devtools-mcp@1.15.0'], startup_timeout_sec: 30,
       }, 'explicit refresh replaces the whole recommended section, including custom subsettings');
       assert.deepStrictEqual(updated.mcp_servers.user_tool, TOML.parse(original).mcp_servers.user_tool,
         'unrelated user-managed server settings remain untouched');
+      assert.ok(updatedText.includes('  [mcp_servers.user_tool] # keep this server'));
+    } finally {
+      cleanup(tempDir);
+    }
+  })
+)
+  passed++;
+else failed++;
+
+for (const [label, original] of [
+  ['inline server', '[mcp_servers]\nchrome-devtools = { command = "npx", args = ["old"] }\n'],
+  ['dotted-root server', '[mcp_servers]\r\nchrome-devtools.command = "npx"\r\nchrome-devtools.args = ["old"]\r\n'],
+]) {
+  if (
+    test(`merge-mcp-config refuses an invalid ${label} refresh without changing bytes`, () => {
+      const tempDir = createTempDir('mcp-merge-safe-refusal-');
+      const configPath = path.join(tempDir, 'config.toml');
+      try {
+        fs.writeFileSync(configPath, original);
+        const result = runNode(mergeMcpConfigScript, [configPath, '--update-mcp'], deterministicPackageEnv);
+        assert.strictEqual(result.status, 1);
+        assert.match(result.stderr, /Refusing to write invalid TOML/);
+        assert.strictEqual(fs.readFileSync(configPath, 'utf8'), original);
+      } finally {
+        cleanup(tempDir);
+      }
+    })
+  )
+    passed++;
+  else failed++;
+}
+
+if (
+  test('merge-mcp-config keeps configuration contents out of refusal diagnostics', () => {
+    const tempDir = createTempDir('mcp-merge-redacted-diagnostic-');
+    const configPath = path.join(tempDir, 'config.toml');
+    const secret = 'synthetic-token-do-not-print';
+    const original = `[mcp_servers]\nchrome-devtools = { command = "npx", args = ["old"], env = { TOKEN = "${secret}" } }`;
+    try {
+      fs.writeFileSync(configPath, original);
+      const result = runNode(mergeMcpConfigScript, [configPath, '--update-mcp'], deterministicPackageEnv);
+      assert.strictEqual(result.status, 1);
+      assert.match(result.stderr, /Refusing to write invalid TOML/);
+      assert.ok(!result.stderr.includes(secret), result.stderr);
+      assert.strictEqual(fs.readFileSync(configPath, 'utf8'), original);
+    } finally {
+      cleanup(tempDir);
+    }
+  })
+)
+  passed++;
+else failed++;
+
+if (
+  test('merge-mcp-config refuses a partial disabled-server removal without changing bytes', () => {
+    const tempDir = createTempDir('mcp-merge-partial-removal-');
+    const configPath = path.join(tempDir, 'config.toml');
+    const original = [
+      '[mcp_servers]',
+      'chrome-devtools.command = "npx"',
+      '  [mcp_servers.chrome-devtools.env]',
+      'TOKEN = "synthetic-fixture"',
+      '',
+    ].join('\n');
+    try {
+      fs.writeFileSync(configPath, original);
+      const result = runNode(mergeMcpConfigScript, [configPath], {
+        ...deterministicPackageEnv,
+        ECC_DISABLED_MCPS: 'chrome-devtools',
+      });
+      assert.strictEqual(result.status, 1);
+      assert.match(result.stderr, /Refusing to write partial server removal/);
+      assert.strictEqual(fs.readFileSync(configPath, 'utf8'), original);
     } finally {
       cleanup(tempDir);
     }
@@ -1272,11 +1558,14 @@ if (
     const tempDir = createTempDir('mcp-merge-disabled-');
     const configPath = path.join(tempDir, 'config.toml');
     const original = [
-      '[mcp_servers.chrome-devtools]',
+      'model = "demo"',
+      '\t[mcp_servers.chrome-devtools] # disabled',
       'command = "npx"',
-      'args = ["chrome-devtools-mcp@latest"]',
+      'args = ["chrome-devtools-mcp@latest", """first line',
+      '  [not_a_table]',
+      'last line"""]',
       '',
-    ].join('\n');
+    ].join('\r\n');
 
     try {
       fs.writeFileSync(configPath, original);
@@ -1293,6 +1582,7 @@ if (
 
       const updated = fs.readFileSync(configPath, 'utf8');
       assert.doesNotMatch(updated, /chrome-devtools/);
+      assert.strictEqual(updated, 'model = "demo"\r\n');
     } finally {
       cleanup(tempDir);
     }

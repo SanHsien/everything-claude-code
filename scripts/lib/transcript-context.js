@@ -84,7 +84,9 @@ function extractUsageTokens(record) {
  * @param {string} transcriptPath - Absolute path to the transcript JSONL.
  * @param {object} [options]
  * @param {number} [options.tailBytes] - How many trailing bytes to scan.
- * @returns {{ tokens: number, model: string } | null} Latest context size, or
+ * @param {boolean} [options.ignoreSidechain] - Ignore sidechain usage for a main-session signal.
+ * @param {boolean} [options.includePreviousUsage] - Include the previous distinct usage total, if visible.
+ * @returns {{ tokens: number, model: string, previousTokens?: number | null } | null} Latest context size, or
  *   null when the transcript is missing, unreadable, or has no usage records.
  */
 function readLatestContextTokens(transcriptPath, options = {}) {
@@ -105,6 +107,7 @@ function readLatestContextTokens(transcriptPath, options = {}) {
   // Discard the extra boundary byte and any partial record containing it.
   const firstLine = tail.truncated || tail.byteLength > tailBytes ? 1 : 0;
 
+  let latest = null;
   for (let i = lines.length - 1; i >= firstLine; i--) {
     const line = lines[i].trim();
     if (!line) continue;
@@ -116,14 +119,17 @@ function readLatestContextTokens(transcriptPath, options = {}) {
       continue;
     }
 
+    if (options.ignoreSidechain && record && record.isSidechain === true) continue;
     const tokens = extractUsageTokens(record);
     if (tokens > 0) {
       const model = record.message && typeof record.message.model === 'string' ? record.message.model : '';
-      return { tokens, model };
+      if (!options.includePreviousUsage) return { tokens, model };
+      if (!latest) latest = { tokens, model };
+      else if (tokens !== latest.tokens) return { ...latest, previousTokens: tokens };
     }
   }
 
-  return null;
+  return latest ? { ...latest, previousTokens: null } : null;
 }
 
 /**
@@ -137,14 +143,20 @@ function readLatestContextTokens(transcriptPath, options = {}) {
  * unmarked intermediate size such as 400k. Callers must not present inferred
  * windows as fact.
  *
+ * @param {number} tokens
+ * @param {string} [model]
+ * @param {object} [env] - Environment to read overrides from; defaults to
+ *   process.env. Callers supporting injected environments (hook run()
+ *   options.env) must pass theirs through so window overrides are honored
+ *   consistently with the threshold controls.
  * @returns {{ windowTokens: number, inferred: boolean }}
  */
-function resolveContextWindow(tokens, model) {
-  const env = (typeof process !== 'undefined' && process.env) || {};
-
+function resolveContextWindow(tokens, model, env) {
   // Explicit window override wins: 400k models (e.g. Opus 4.x) match neither the
   // 200k default nor the 1M marker and would otherwise report ~double usage (#2290).
-  const explicitWindow = Number(env.ECC_CONTEXT_WINDOW_TOKENS || '');
+  // ECC's explicit window size takes precedence over model evidence.
+  const environment = env || (typeof process !== 'undefined' && process.env) || {};
+  const explicitWindow = Number(environment.ECC_CONTEXT_WINDOW_TOKENS || '');
   if (Number.isSafeInteger(explicitWindow) && explicitWindow > 0) {
     return { windowTokens: explicitWindow, inferred: false };
   }
@@ -170,7 +182,7 @@ function resolveContextWindow(tokens, model) {
   // trigger point (e.g. 786432 on a 1M-window model), not the context window
   // size. Honor it only as a last-resort fallback so it cannot mask the [1m]
   // marker, known large-window families, or >200k observed tokens above.
-  const autoCompactWindow = Number(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW || '');
+  const autoCompactWindow = Number(environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW || '');
   if (Number.isSafeInteger(autoCompactWindow) && autoCompactWindow > 0) {
     return { windowTokens: autoCompactWindow, inferred: false };
   }

@@ -149,10 +149,10 @@ test('allows 800 plain assignments followed by git status', () => {
 
 // --- Pin: a legitimate two-level inline alias chain is allowed ---
 
-console.log('\npin: a two-level alias chain that does not bypass hooks stays allowed');
+console.log('\npin: a command-supplied alias chain is blocked without evaluating it');
 
-test('allows -c alias.a=b -c alias.b=status a', () => {
-  mustAllow('git -c alias.a=b -c alias.b=status a');
+test('blocks -c alias.a=b -c alias.b=status a', () => {
+  mustBlock('git -c alias.a=b -c alias.b=status a');
 });
 
 console.log(`\nResults: ${passed} passed, ${failed} failed`);

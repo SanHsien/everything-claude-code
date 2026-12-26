@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -448,6 +449,82 @@ def test_artifact_scope_ignores_links_inside_code_examples(project: Path) -> Non
     assert result.returncode == 0, result.stdout
 
 
+def test_artifact_scope_ignores_links_inside_html_comments(project: Path) -> None:
+    (project / "guide.md").write_text(
+        "Intro <!-- [old](missing-inline.md) --> text\n\n"
+        "<!--\nSee [draft](missing-draft.md).\n-->\n\n"
+        "Text <!-- --> [after](missing-after.md)\n",
+        encoding="utf-8",
+    )
+    result = run_audit(project, "artifacts")
+    assert result.returncode == 1
+    assert "missing-inline.md" not in result.stdout
+    assert "missing-draft.md" not in result.stdout
+    assert "Broken Markdown link: 'guide.md' -> 'missing-after.md'" in result.stdout
+
+
+def test_artifact_scope_reads_html_comments_as_commonmark_does(project: Path) -> None:
+    (project / "guide.md").write_text(
+        # -- an escaped opener is text, so the link after it is real --
+        "Intro \\<!-- [escaped](missing-escaped.md) -->\n\n"
+        # -- a comment that opens before a code span ends at its own closer --
+        "Note <!-- ` --> `sample` [after-code](missing-after-code.md)\n\n"
+        # -- a comment inside a line that does not close on it is text --
+        "Intro <!-- note\n\n[real](missing-real.md)\n-->\n\n"
+        # -- one that starts a line after a blank line is a top-level HTML block: it spans blank
+        # -- lines and takes the rest of the line that holds its closer --
+        "<!--\n[hidden](missing-hidden.md)\n\n[hidden2](missing-hidden2.md)\n-->\n\n"
+        "<!-- c --> [rest](missing-rest.md)\n\n"
+        # -- in a list item or a block quote, only a comment that closes on its line is skipped,
+        # -- and the rest of that line is still audited --
+        "- <!-- c --> [listed](missing-listed.md)\n\n"
+        "> <!-- c --> [quoted](missing-quoted.md)\n\n"
+        "- item <!-- c\n\n  [item-real](missing-item-real.md)\n  -->\n\n"
+        # -- a comment where a destination must begin does not make a definition --
+        "[foo]: <!-- note --> missing-definition.md\n\n[foo]\n\n"
+        "[bar]: <!-- only a comment -->\n\n[bar]\n\n"
+        # -- a title may hold comment-shaped text; the destination is still audited --
+        '[titled](missing-titled.md "<!-- c -->")\n\n'
+        # -- a fence line inside a comment block is comment text; the fence after it is real --
+        "<!--\n```\n-->\n```\n[fenced](missing-fenced.md)\n```\n",
+        encoding="utf-8",
+    )
+    result = run_audit(project, "artifacts")
+    assert result.returncode == 1
+    for reported in (
+        "missing-escaped.md",
+        "missing-after-code.md",
+        "missing-real.md",
+        "missing-listed.md",
+        "missing-quoted.md",
+        "missing-item-real.md",
+        "missing-titled.md",
+    ):
+        assert f"Broken Markdown link: 'guide.md' -> '{reported}'" in result.stdout
+    for hidden in (
+        "missing-hidden",
+        "missing-rest.md",
+        "missing-definition.md",
+        "missing-fenced.md",
+    ):
+        assert hidden not in result.stdout
+    assert result.stdout.count("Broken Markdown link") == 7, result.stdout
+
+
+def test_artifact_scope_reports_a_link_that_a_comment_cannot_reach(project: Path) -> None:
+    (project / "guide.md").write_text(
+        # -- the block quote ends the list item, so the comment never closes and the link is live --
+        "- item <!--\ntext\n  [live](missing.md)\n> > -->\n\n"
+        # -- a comment block at the top level hides list and quote lines up to its closer --
+        "<!--\n- [draft](missing-draft.md)\n> -->\n",
+        encoding="utf-8",
+    )
+    result = run_audit(project, "artifacts")
+    assert result.returncode == 1
+    assert "Broken Markdown link: 'guide.md' -> 'missing.md'" in result.stdout
+    assert "missing-draft.md" not in result.stdout
+
+
 def test_artifact_scope_ignores_title_with_escaped_quotes(project: Path) -> None:
     (project / "guide.md").write_text("# Guide\n", encoding="utf-8")
     (project / "index.md").write_text(
@@ -869,6 +946,71 @@ def test_spine_scope_warns_when_root_has_no_git_head(project: Path) -> None:
     assert result.returncode == 0, result.stdout
     assert "Git history is unavailable" in result.stdout
     assert "append-only when combined" not in result.stdout
+
+
+def commit_log_bytes(project: Path, content: bytes) -> None:
+    configure_git(project)
+    (project / "PROJECT_LOG.md").write_bytes(content)
+    subprocess.run(["git", "add", "PROJECT_LOG.md"], cwd=project, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "init"], cwd=project, capture_output=True, check=True
+    )
+
+
+def run_spine_with_legacy_locale(project: Path) -> subprocess.CompletedProcess[str]:
+    # Pin a legacy locale so the check does not depend on the runner's default.
+    env = {
+        **os.environ,
+        "PYTHONUTF8": "0",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONCOERCECLOCALE": "0",
+        "LC_ALL": "C",
+    }
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(project), "--scope", "spine"],
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+        env=env,
+    )
+
+
+def test_log_history_comparison_decodes_git_output_as_utf8(project: Path) -> None:
+    log = "# LOG\n\n## [2026-01-01] fix | caf\u00e9 \u0101 \u2192 done\n"
+    commit_log_bytes(project, log.encode("utf-8"))
+    result = run_spine_with_legacy_locale(project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Traceback" not in result.stderr
+    assert "differ from HEAD" not in result.stdout
+
+
+def test_log_history_comparison_survives_non_utf8_committed_log(
+    project: Path,
+) -> None:
+    head = "# LOG\n\n## [2026-01-01] fix | caf".encode("ascii")
+    commit_log_bytes(project, head + b"\xe9 done\n")
+    (project / "PROJECT_LOG.md").write_text(
+        "# LOG\n\n## [2026-01-01] fix | caf\u00e9 done\n", encoding="utf-8"
+    )
+    result = run_spine_with_legacy_locale(project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Traceback" not in result.stderr
+    assert "1 working-tree history events differ from HEAD" in result.stdout
+
+
+def test_log_history_comparison_keeps_invalid_bytes_distinct_from_replacement(
+    project: Path,
+) -> None:
+    head = "# LOG\n\n## [2026-01-01] fix | caf".encode("ascii")
+    commit_log_bytes(project, head + b"\xe9 done\n")
+    (project / "PROJECT_LOG.md").write_text(
+        "# LOG\n\n## [2026-01-01] fix | caf\ufffd done\n", encoding="utf-8"
+    )
+    result = run_spine_with_legacy_locale(project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Traceback" not in result.stderr
+    assert "1 working-tree history events differ from HEAD" in result.stdout
 
 
 def test_log_duplicate_removal_is_detected(project: Path) -> None:

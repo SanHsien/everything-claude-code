@@ -1083,3 +1083,21 @@ Opus 審查判定 fix-first：F1–F5 的原始輸入都擋、無誤擋、測試
 | [#3901](https://github.com/affaan-m/ECC/pull/3901) | `7f379cb553f9decbba52c8c2ba3c0d7d6b8c959e` (open) → `bf7f495a5307caf85a41b05c82757b2a3a8fcf20` (closed) | 不採用：上游關閉未合併，停止監看；保留 closed 釘點作裁決記錄。 |
 | [#3918](https://github.com/affaan-m/ECC/pull/3918) | `96d99c2e289347002029885d74b4e48d9d37914e` (open) → `d620fa591c14d83a54c9d99a73c5e3409c94da77` (open) | 繼續監看：仍未合併；涉及 workflow security 驗證，待上游合併或本線確認對應缺陷再重審。 |
 | [#3921](https://github.com/affaan-m/ECC/pull/3921) | `322e347a86f206dff8063bfc330889087ed74c40` (open) → `322e347a86f206dff8063bfc330889087ed74c40` (merged) | 採用（由既有整棵採用列處理）：上游已合併，由整棵採用那一列的 commit 軸處理；本次不移植、不推進 commit 水位。 |
+
+## 2026-12-26：整棵採用上游 `d2ef2680..88e768f59`（1,217 筆）
+
+三方合併，base `d2ef2680`，26 個衝突檔。逐檔裁決：
+
+| 檔案 | 怎麼合 |
+| --- | --- |
+| `block-no-verify.js` | 以上游為底：命令自帶的 git alias 一律擋下，取代本線逐層展開 alias 的做法。補回本線才有的三項：寫入 `core.hooksPath` 的 `git config`、`rename-section`、`HUSKY=0`／`SKIP` |
+| `run-with-flags.js`、`pre-bash-dispatcher.js`、`bash-hook-dispatcher.js`、`plugin-hook-bootstrap.js`、`lifecycle-hook-bootstrap.js` | 採上游「在同一個 process 內執行」的新結構，保留本線規則：安全檢查沒跑完就擋下（exit 2），不當成放行；使用者自己關掉的檢查則不擋 |
+| `post-edit-format.js`、`stop-format-typecheck.js`、`post-edit-typecheck.js` 與其測試 | 兩邊修同一個 Windows 路徑問題，採上游版本 |
+| `astra-review/codex.js`、`llm/providers/claude.py`、`install-lifecycle.js` | 採上游版本；`install-lifecycle.js` 保留本線傳入的 `managedOperations` |
+| `package.json` 的依賴覆寫 | 本線版本較新，保留；兩份鎖檔重新產生 |
+| `ci.yml` | 保留只跑 Windows 與 5 GB heap 設定 |
+
+- PR `#4537`、issue `#4536` 為止只看標題：已合併的隨這次帶入，未合併的不提前引用。另外監看 `#4024`（變數展開的繞過）與 `#4425`（webhook 可連到內網位址）。
+- 上次監看的 30 筆已合併或關閉，移出監看清單。
+- 合併時補上兩個上游新結構會放行的情況：`run-with-flags.js` 改在同一個 process 內執行後，安全檢查以 `process.exit(1)` 結束會跳過判定；`hook-watchdog.js` 逾時一律 exit 0。兩者現在都擋下（exit 2），已有判定時沿用原判定。
+- 本線測試跟著上游規則改的：命令自帶的 git alias 就算展開後無害也擋。

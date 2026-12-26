@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+from inspect import signature
 from typing import Any
 
 from anthropic import Anthropic
+from anthropic.resources.messages import Messages
 
 from llm.core.interface import (
     AuthenticationError,
@@ -16,20 +18,31 @@ from llm.core.interface import (
 )
 from llm.core.types import LLMInput, LLMOutput, ModelInfo, ProviderType, Role, ToolCall
 
-_DEFAULT_MODEL = "claude-sonnet-4-6"
-# Families that reject a non-default temperature/top_p/top_k and take adaptive thinking:
-# Opus 4.7+, Sonnet 5+, Haiku 5.5+, and every Fable and Mythos release.
-_CLAUDE_ID = re.compile(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)")
-_ADAPTIVE_ONLY_MINIMUMS = {"opus": (4, 7), "sonnet": (5, 0), "haiku": (5, 5), "fable": (0, 0), "mythos": (0, 0)}
+_DEFAULT_MODEL = "claude-sonnet-5-5"
+_SDK_SUPPORTS_SAMPLING = "temperature" in signature(Messages.create).parameters
+# Family and version of a model ID: "claude-opus-4-8" -> ("opus", 4, 8). A date
+# suffix is not a minor version: "claude-sonnet-4-20250514" -> ("sonnet", 4, 0).
+_MODEL_VERSION = re.compile(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)")
 
 
-def _uses_adaptive_thinking_only(model: str) -> bool:
-    match = _CLAUDE_ID.search(model)
+def _model_version(model: str) -> tuple[str, int, int] | None:
+    match = _MODEL_VERSION.search(model)
     if match is None:
+        return None
+    family, major, minor = match.groups()
+    return family, int(major), int(minor or 0)
+
+
+def _needs_explicit_adaptive_thinking(model: str) -> bool:
+    """Opus 4.7/4.8 skip thinking unless asked; Claude 5 models think by default.
+
+    Both accept ``{"type": "adaptive"}``, and neither accepts a thinking budget.
+    """
+    version = _model_version(model)
+    if version is None:
         return False
-    minimum = _ADAPTIVE_ONLY_MINIMUMS.get(match.group(1))
-    version = (int(match.group(2)), int(match.group(3) or 0))
-    return minimum is not None and version >= minimum
+    family, major, minor = version
+    return major >= 5 or (family == "opus" and (major, minor) >= (4, 7))
 
 
 class ClaudeProvider(LLMProvider):
@@ -45,35 +58,53 @@ class ClaudeProvider(LLMProvider):
         self.default_model = default_model or _DEFAULT_MODEL
         self._models = [
             ModelInfo(
-                name="claude-opus-4-8",
+                name="claude-opus-5-5",
                 provider=ProviderType.CLAUDE,
                 supports_tools=True,
                 supports_vision=True,
-                max_tokens=64000,
+                max_tokens=128_000,
                 context_window=1_000_000,
             ),
             ModelInfo(
-                name="claude-sonnet-4-6",
+                name="claude-sonnet-5-5",
                 provider=ProviderType.CLAUDE,
                 supports_tools=True,
                 supports_vision=True,
-                max_tokens=64000,
+                max_tokens=128_000,
                 context_window=1_000_000,
             ),
             ModelInfo(
-                name="claude-haiku-4-5",
+                name="claude-haiku-5-5",
                 provider=ProviderType.CLAUDE,
                 supports_tools=True,
                 supports_vision=True,
-                max_tokens=16000,
-                context_window=200_000,
+                max_tokens=128_000,
+                context_window=1_000_000,
             ),
         ]
 
     def generate(self, input: LLMInput) -> LLMOutput:
         try:
             model = input.model or self.default_model
-            system_parts = [msg.content for msg in input.messages if msg.role == Role.SYSTEM]
+            headers = getattr(self.client, "default_headers", {})
+            api_version = headers.get("anthropic-version", "2026-10-21")
+            # The SDK applies custom headers again as a higher-precedence layer.
+            # Replay that layer because dict spreads retain a default key's old
+            # position when competing spellings override it.
+            for layer in (headers, getattr(self.client, "_custom_headers", {})):
+                for name, value in layer.items():
+                    if name.lower() == "anthropic-version":
+                        api_version = value
+            supports_sampling = api_version < "2026-10-21" and not _needs_explicit_adaptive_thinking(model)
+            if not supports_sampling and input.temperature != 1.0:
+                raise ValueError("This Claude API/model does not support temperature; use the default 1.0")
+            system_parts: list[str] = []
+            for message in input.messages:
+                if message.role != Role.SYSTEM:
+                    continue
+                if not isinstance(message.content, str):
+                    raise TypeError("System messages must contain text")
+                system_parts.append(message.content)
             api_messages = [
                 msg.to_dict() for msg in input.messages if msg.role not in (Role.SYSTEM,)
             ]
@@ -93,9 +124,14 @@ class ClaudeProvider(LLMProvider):
                 ]
             if input.tools:
                 params["tools"] = [tool.to_anthropic_tool() for tool in input.tools]
-            if not _uses_adaptive_thinking_only(model):
-                params["temperature"] = input.temperature
-            if _uses_adaptive_thinking_only(model):
+            # The 1.x SDK removes the keyword before changing the default API
+            # version. Preserve legacy API sampling through its request body.
+            if supports_sampling:
+                if _SDK_SUPPORTS_SAMPLING:
+                    params["temperature"] = input.temperature
+                else:
+                    params["extra_body"] = {"temperature": input.temperature}
+            if _needs_explicit_adaptive_thinking(model):
                 params["thinking"] = {"type": "adaptive"}
 
             response = self.client.messages.create(**params)
@@ -139,9 +175,10 @@ class ClaudeProvider(LLMProvider):
             )
         except Exception as e:
             msg = str(e)
-            if "401" in msg or "authentication" in msg.lower():
+            status_code = getattr(e, "status_code", None)
+            if status_code == 401:
                 raise AuthenticationError(msg, provider=ProviderType.CLAUDE) from e
-            if "429" in msg or "rate_limit" in msg.lower():
+            if status_code == 429:
                 raise RateLimitError(msg, provider=ProviderType.CLAUDE) from e
             if "context" in msg.lower() and "length" in msg.lower():
                 raise ContextLengthError(msg, provider=ProviderType.CLAUDE) from e

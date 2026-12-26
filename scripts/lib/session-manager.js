@@ -167,16 +167,21 @@ function buildSessionRecord(sessionPath, metadata) {
   };
 }
 
-function sessionMatchesId(metadata, normalizedSessionId) {
+/** Match allowed lookup kinds, optionally excluding short-ID prefix matches. */
+function sessionMatchesId(metadata, normalizedSessionId, exact = false, matchBy = 'auto') {
   const filename = metadata.filename;
-  const shortIdMatch = metadata.shortId !== 'no-id' && metadata.shortId.startsWith(normalizedSessionId);
+  const shortIdMatch = metadata.shortId !== 'no-id' && (exact
+    ? metadata.shortId === normalizedSessionId
+    : metadata.shortId.startsWith(normalizedSessionId));
   const filenameMatch = filename === normalizedSessionId || filename === `${normalizedSessionId}.tmp`;
   const noIdMatch = metadata.shortId === 'no-id' && filename === `${normalizedSessionId}-session.tmp`;
 
-  return shortIdMatch || filenameMatch || noIdMatch;
+  return (matchBy !== 'filename' && (shortIdMatch || noIdMatch)) ||
+    (matchBy !== 'id' && filenameMatch);
 }
 
-function getMatchingSessionCandidates(normalizedSessionId) {
+/** Keep canonical-first records and rank exact matches for the selected lookup kind. */
+function getMatchingSessionCandidates(normalizedSessionId, matchBy) {
   const matches = [];
   const seenFilenames = new Set();
 
@@ -197,7 +202,7 @@ function getMatchingSessionCandidates(normalizedSessionId) {
       if (!entry.isFile() || !entry.name.endsWith('.tmp')) continue;
 
       const metadata = parseSessionFilename(entry.name);
-      if (!metadata || !sessionMatchesId(metadata, normalizedSessionId)) {
+      if (!metadata || !sessionMatchesId(metadata, normalizedSessionId, false, matchBy)) {
         continue;
       }
 
@@ -216,7 +221,14 @@ function getMatchingSessionCandidates(normalizedSessionId) {
     }
   }
 
-  matches.sort((a, b) => b.modifiedTime - a.modifiedTime);
+  // Automatic lookup keeps exact aliases tied; explicit ID lookup prefers the ID.
+  const exactMatch = session => matchBy === 'id'
+    ? session.shortId === normalizedSessionId
+    : sessionMatchesId(session, normalizedSessionId, true, matchBy);
+  matches.sort((a, b) =>
+    Number(exactMatch(b)) - Number(exactMatch(a)) ||
+    b.modifiedTime - a.modifiedTime
+  );
   return matches;
 }
 
@@ -227,6 +239,257 @@ function getMatchingSessionCandidates(normalizedSessionId) {
  */
 function getSessionContent(sessionPath) {
   return readFile(sessionPath);
+}
+
+/**
+ * Compute CommonMark column width of leading spaces/tabs (tab stops every 4 cols).
+ */
+function leadingColumnWidth(text) {
+  let width = 0;
+  for (const ch of text) {
+    width += ch === '\t' ? 4 - (width % 4) : 1;
+  }
+  return width;
+}
+
+/**
+ * Return a copy of `stack` with containers closed by `line`'s indentation removed.
+ */
+function popContainersForLine(stack, line) {
+  if (line.trim() === '') return stack.slice();
+  const leadingCols = leadingColumnWidth(line.match(/^[ \t]*/)[0]);
+  let keep = stack.length;
+  while (keep > 0 && leadingCols < stack[keep - 1]) {
+    keep -= 1;
+  }
+  return stack.slice(0, keep);
+}
+
+/**
+ * Return an updated stack of active list-item content indents for one line
+ * outside a fenced code block. Blank lines keep the current container open.
+ */
+function advanceContainerStack(stack, line) {
+  if (line.trim() === '') return stack.slice();
+  const next = popContainersForLine(stack, line);
+  const leadingCols = leadingColumnWidth(line.match(/^[ \t]*/)[0]);
+  const currentIndent = next.length > 0 ? next[next.length - 1] : 0;
+  const listMatch = line.match(/^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)/);
+  if (listMatch && leadingCols <= currentIndent + 3) {
+    return [...next, leadingColumnWidth(listMatch[1])];
+  }
+  return next;
+}
+
+/**
+ * Advance fenced-code-block state for one line using CommonMark rules relative
+ * to `containerIndent`.
+ * @param {{char: string, length: number, containerIndent: number}|null} fence
+ * @param {string} line
+ * @param {number} [containerIndent]
+ * @returns {{char: string, length: number, containerIndent: number}|null}
+ */
+function updateFenceState(fence, line, containerIndent = 0) {
+  const match = line.match(fence
+    ? /^([ \t]*)(`{3,}|~{3,})(.*)$/
+    : /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/);
+  if (!match) return fence;
+  const [, leading, marker, rest] = match;
+  const leadingCols = leadingColumnWidth(leading);
+  if (!fence) {
+    if (leadingCols > containerIndent + 3) return null;
+    if (marker[0] === '`' && rest.includes('`')) return null;
+    const inlineList = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+$/.test(leading);
+    return { char: marker[0], length: marker.length, containerIndent: inlineList ? leadingCols : containerIndent };
+  }
+  if (
+    marker[0] === fence.char &&
+    marker.length >= fence.length &&
+    leadingCols <= fence.containerIndent + 3 &&
+    rest.trim() === ''
+  ) {
+    return null;
+  }
+  return fence;
+}
+
+/**
+ * Precompute suffix max closing-fence lengths for top-level (`0..3` cols)
+ * lines so unclosed top-level openers skip in O(1).
+ */
+function buildMaxTopLevelCloseLengths(lineCount, getLine) {
+  const table = { '`': new Array(lineCount + 1).fill(0), '~': new Array(lineCount + 1).fill(0) };
+  for (let idx = lineCount - 1; idx >= 0; idx -= 1) {
+    table['`'][idx] = table['`'][idx + 1];
+    table['~'][idx] = table['~'][idx + 1];
+    const match = getLine(idx).match(/^([ \t]*)(`{3,}|~{3,})[ \t]*$/);
+    if (!match || leadingColumnWidth(match[1]) > 3) continue;
+    const marker = match[2];
+    const char = marker[0];
+    table[char][idx] = Math.max(table[char][idx], marker.length);
+  }
+  return table;
+}
+
+/**
+ * Find the closing line index for `opener`, stopping a list-contained fence
+ * at the last line before a non-blank line exits its list container.
+ */
+function findFenceCloseIndex(opener, startIndex, lineCount, getLine) {
+  let recoveryIndex = -1;
+  const recovered = () => recoveryIndex < 0 ? null : {
+    closeIndex: recoveryIndex - 1, exitedList: true, recoveredSection: true,
+  };
+  for (let cursor = startIndex + 1; cursor < lineCount; cursor += 1) {
+    const line = getLine(cursor);
+    if (recoveryIndex < 0 && /^ {0,3}#{1,3}[ \t]+(?:Completed|In Progress|Notes for Next Session|Context to Load)[ \t]*$/.test(line)) {
+      recoveryIndex = cursor;
+    }
+    if (opener.containerIndent > 0 && line.trim() !== '') {
+      const leadingCols = leadingColumnWidth(line.match(/^[ \t]*/)[0]);
+      if (leadingCols < opener.containerIndent) {
+        return recovered() || { closeIndex: cursor - 1, exitedList: true };
+      }
+    }
+    if (!updateFenceState(opener, line)) {
+      return { closeIndex: cursor, exitedList: false };
+    }
+  }
+  return recovered() || { closeIndex: opener.containerIndent > 0 ? lineCount - 1 : -1, exitedList: false, unclosed: opener.containerIndent > 0 };
+}
+
+/**
+ * Find `{ start, end }` line ranges belonging to closed fenced code blocks.
+ */
+function findClosedFenceRanges(lineCount, getLine) {
+  const topLevelCloseLengths = buildMaxTopLevelCloseLengths(lineCount, getLine);
+  const ranges = [];
+  let containerStack = [];
+  let index = 0;
+
+  while (index < lineCount) {
+    const line = getLine(index);
+    const openerStack = popContainersForLine(containerStack, line);
+    const containerIndent = openerStack.length > 0 ? openerStack[openerStack.length - 1] : 0;
+    const opener = updateFenceState(null, line, containerIndent);
+    if (!opener) {
+      containerStack = advanceContainerStack(containerStack, line);
+      index += 1;
+      continue;
+    }
+
+    if (opener.containerIndent === 0 && topLevelCloseLengths[opener.char][index + 1] < opener.length) {
+      containerStack = openerStack;
+      index += 1;
+      continue;
+    }
+
+    const { closeIndex, exitedList } = findFenceCloseIndex(opener, index, lineCount, getLine);
+    if (closeIndex === -1) {
+      containerStack = openerStack;
+      index += 1;
+      continue;
+    }
+    ranges.push({ start: index, end: closeIndex, unclosed: closeIndex >= 0 && updateFenceState(opener, getLine(closeIndex)) !== null });
+    if (exitedList) {
+      containerStack = popContainersForLine(openerStack, getLine(closeIndex + 1));
+      index = closeIndex + 1;
+    } else {
+      containerStack = popContainersForLine(openerStack, getLine(closeIndex));
+      index = closeIndex + 1;
+    }
+  }
+
+  return ranges;
+}
+
+/**
+ * Identify line indices belonging to properly closed fenced code blocks.
+ */
+function collectClosedFenceLines(lineCount, getLine) {
+  const closed = new Set();
+  for (const { start, end } of findClosedFenceRanges(lineCount, getLine)) {
+    for (let cursor = start; cursor <= end; cursor += 1) {
+      closed.add(cursor);
+    }
+  }
+  return closed;
+}
+
+function isSessionHeading(line, heading) {
+  const match = line.match(/^ {0,3}### (.*)$/);
+  return Boolean(match && match[1].replace(/[ \t]+$/, '') === heading);
+}
+
+/**
+ * Extract the raw body of a level-3 session section (`### <heading>`),
+ * preserving original line endings and ignoring headings inside closed fences.
+ */
+function extractSessionSection(content, heading) {
+  const lines = content.split(/(\r?\n)/);
+  const lineCount = Math.ceil(lines.length / 2);
+  const closedFenceLines = collectClosedFenceLines(lineCount, idx => lines[idx * 2]);
+  const boundaryPattern = /^ {0,3}#{1,3}[ \t]+/;
+  let capturing = false;
+  let body = '';
+
+  for (let idx = 0; idx < lineCount; idx += 1) {
+    const line = lines[idx * 2];
+    const ending = lines[idx * 2 + 1] || '';
+    const inFence = closedFenceLines.has(idx);
+
+    if (!capturing) {
+      if (!inFence && isSessionHeading(line, heading)) {
+        capturing = true;
+      }
+      continue;
+    }
+
+    if (!inFence && boundaryPattern.test(line)) {
+      break;
+    }
+    body += line + ending;
+  }
+
+  return capturing ? body : null;
+}
+
+/**
+ * Extract Markdown checklist items from a section body while skipping lines
+ * inside closed fenced code blocks (including fences nested under list items).
+ * Keeps lowercase `[x]` to match existing behavior.
+ */
+function extractChecklistItems(sectionBody, checked) {
+  if (!sectionBody) return [];
+  const itemPattern = checked ? /- \[x\]\s*(.+)/ : /- \[ \]\s*(.+)/;
+  const lines = sectionBody.split(/\r?\n/);
+  const closedFenceLines = collectClosedFenceLines(lines.length, idx => lines[idx]);
+  const items = [];
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    if (closedFenceLines.has(idx)) continue;
+    const match = lines[idx].match(itemPattern);
+    const text = match ? match[1].trim() : '';
+    if (text) items.push(text);
+  }
+
+  return items;
+}
+
+/**
+ * Extract the body of the first closed fenced code block in a section,
+ * supporting optional info strings (e.g. ```text, ```bash), tilde fences,
+ * and recovery past an unclosed outer opener.
+ */
+function extractContextCodeBlock(sectionBody) {
+  if (!sectionBody) return '';
+  const lines = sectionBody.split(/(\r?\n)/);
+  const lineCount = Math.ceil(lines.length / 2);
+  const ranges = findClosedFenceRanges(lineCount, idx => lines[idx * 2]);
+  if (ranges.length === 0) return '';
+  const { start, end, unclosed } = ranges[0];
+  const contentEnd = unclosed || end === lines.length / 2 - 1 ? end + 1 : end;
+  return lines.slice((start + 1) * 2, contentEnd * 2).join('').trim();
 }
 
 /**
@@ -291,35 +554,23 @@ function parseSessionMetadata(content) {
     metadata.worktree = worktreeMatch[1].trim();
   }
 
-  // Extract completed items
-  const completedSection = content.match(/### Completed\s*\n([\s\S]*?)(?=###|\n\n|$)/);
-  if (completedSection) {
-    const items = completedSection[1].match(/- \[x\]\s*(.+)/g);
-    if (items) {
-      metadata.completed = items.map(item => item.replace(/- \[x\]\s*/, '').trim());
-    }
+  metadata.completed = extractChecklistItems(
+    extractSessionSection(content, 'Completed'),
+    true
+  );
+  metadata.inProgress = extractChecklistItems(
+    extractSessionSection(content, 'In Progress'),
+    false
+  );
+
+  const notesSection = extractSessionSection(content, 'Notes for Next Session');
+  if (notesSection !== null) {
+    metadata.notes = notesSection.trim();
   }
 
-  // Extract in-progress items
-  const progressSection = content.match(/### In Progress\s*\n([\s\S]*?)(?=###|\n\n|$)/);
-  if (progressSection) {
-    const items = progressSection[1].match(/- \[ \]\s*(.+)/g);
-    if (items) {
-      metadata.inProgress = items.map(item => item.replace(/- \[ \]\s*/, '').trim());
-    }
-  }
-
-  // Extract notes
-  const notesSection = content.match(/### Notes for Next Session\s*\n([\s\S]*?)(?=###|\n\n|$)/);
-  if (notesSection) {
-    metadata.notes = notesSection[1].trim();
-  }
-
-  // Extract context to load
-  const contextSection = content.match(/### Context to Load\s*\n```\n([\s\S]*?)```/);
-  if (contextSection) {
-    metadata.context = contextSection[1].trim();
-  }
+  metadata.context = extractContextCodeBlock(
+    extractSessionSection(content, 'Context to Load')
+  );
 
   return metadata;
 }
@@ -401,13 +652,20 @@ function getAllSessions(options = {}) {
 }
 
 /**
- * Get a single session by ID (short ID or full path)
- * @param {string} sessionId - Short ID or session filename
+ * Find a session by ID or filename. Automatic lookup ranks exact IDs and
+ * filename/date aliases before prefixes, with modification time breaking ties.
+ * Use matchBy to disambiguate an extensionless filename and another short ID.
+ * @param {string} sessionId - Short ID prefix, session filename, or legacy date alias
  * @param {boolean} includeContent - Include session content
- * @returns {object|null} Session object or null if not found
+ * @param {{matchBy?: 'auto'|'id'|'filename'}} [options={}] - Restrict lookup to IDs or filenames
+ * @returns {object|null} Session object, or null for no match or invalid options
  */
-function getSessionById(sessionId, includeContent = false) {
-  if (typeof sessionId !== 'string') {
+function getSessionById(sessionId, includeContent = false, options = {}) {
+  if (typeof sessionId !== 'string' || !options || typeof options !== 'object' || Array.isArray(options)) {
+    return null;
+  }
+  const { matchBy = 'auto' } = options;
+  if (!['auto', 'id', 'filename'].includes(matchBy)) {
     return null;
   }
 
@@ -416,7 +674,7 @@ function getSessionById(sessionId, includeContent = false) {
     return null;
   }
 
-  const sessions = getMatchingSessionCandidates(normalizedSessionId);
+  const sessions = getMatchingSessionCandidates(normalizedSessionId, matchBy);
 
   for (const session of sessions) {
     const sessionRecord = { ...session };

@@ -57,9 +57,10 @@ test('blocks a shell alias (! prefix) whose body runs git commit --no-verify', (
   mustBlock("git -c alias.ci='!git commit --no-verify -m probe' ci");
 });
 
-test('allows an inline alias whose expansion does not bypass hooks', () => {
-  mustAllow("git -c alias.ci='commit -m probe' ci");
-  mustAllow("git -c alias.st=status st");
+// Upstream rule since the 2026-12-26 sync: alias bodies are not evaluated.
+test('blocks invoking a command-supplied alias even when its expansion is harmless', () => {
+  mustBlock("git -c alias.ci='commit -m probe' ci");
+  mustBlock("git -c alias.st=status st");
 });
 
 test('blocks a literal variable used as the git executable (g=git; $g commit)', () => {

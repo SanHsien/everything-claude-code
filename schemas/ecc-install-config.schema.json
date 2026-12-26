@@ -22,6 +22,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "gemini",
@@ -33,7 +34,12 @@
         "hermes",
         "openclaw",
         "kimi",
-        "adal"
+        "kimi-home",
+        "grok",
+        "adal",
+        "mistral-vibe",
+        "continue",
+        "atomcode"
       ]
     },
     "profile": {

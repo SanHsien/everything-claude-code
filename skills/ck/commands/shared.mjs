@@ -5,7 +5,7 @@
  * No external dependencies. Node.js stdlib only.
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, lstatSync, mkdirSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
@@ -22,10 +22,22 @@ export const SKILL_FILE       = resolve(dirname(fileURLToPath(import.meta.url)),
 
 // ─── JSON I/O ─────────────────────────────────────────────────────────────────
 
-export function readJson(filePath) {
+export function readJson(filePath, missingValue = null) {
+  let text;
   try {
-    if (!existsSync(filePath)) return null;
-    return JSON.parse(readFileSync(filePath, 'utf8'));
+    text = readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if (err?.code !== 'ENOENT') return null;
+    // Only a path with no entry at all is missing. A dangling symlink is
+    // unreadable, so callers keep it instead of writing over it.
+    try {
+      return lstatSync(filePath, { throwIfNoEntry: false }) ? null : missingValue;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return JSON.parse(text);
   } catch {
     return null;
   }
@@ -43,6 +55,18 @@ export function readProjects() {
 
 export function writeProjects(projects) {
   writeJson(PROJECTS_FILE, projects);
+}
+
+export function samePath(a, b) {
+  const key = p => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
+  return key(a) === key(b);
+}
+
+export function findProject(projects, projectPath) {
+  const key = Object.hasOwn(projects, projectPath)
+    ? projectPath
+    : Object.keys(projects).find(p => samePath(p, projectPath));
+  return key === undefined ? null : { path: key, ...projects[key] };
 }
 
 // ─── Context I/O ──────────────────────────────────────────────────────────────
@@ -78,11 +102,11 @@ export function resolveContext(arg, cwd) {
 
   if (!arg) {
     // Match by cwd
-    const entry = projects[cwd];
+    const entry = findProject(projects, cwd);
     if (!entry) return null;
     const context = loadContext(entry.contextDir);
     if (!context) return null;
-    return { name: entry.name, contextDir: entry.contextDir, projectPath: cwd, context };
+    return { name: entry.name, contextDir: entry.contextDir, projectPath: entry.path, context };
   }
 
   // Collect all contexts sorted alphabetically by contextDir

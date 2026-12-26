@@ -103,3 +103,7 @@ PR #3771–#3841（55 筆）與 issue #3766–#3831（19 筆）逐筆分流，�
 `b38be6a7..d2ef2680` 共 6 個 commit（PR #3650：`4062ffbb`、`3b31c2af`、`bac1e475`、`688cefe9`、`6cf1eb55`、`d2ef2680`，動 `.github/PR_MODERATION.md`、`.github/workflows/pr-burst-guard.yml`、`CONTRIBUTING.md`、`scripts/ci/pr-burst-guard.js`、`tests/ci/pr-burst-guard*.test.js`）整批採用，保留 fork 的 `if: github.repository == 'affaan-m/ECC'` 守衛與 CONTRIBUTING overlay；測試 31 項全過。commit 水位推進到 **`d2ef2680594f9a17526a6e1a2e18b3d242c5d17b`**。
 PR #3880–#3895（10 筆）與 issue #3879–#3896（8 筆）逐筆分流，未提前引用任何 open PR；重審移動的 6 筆 monitored（pr#3816 closed、pr#3849/3858/3870/3871/3876 更新 head），新釘 7 筆（pr#3880、#3881、#3882 [draft]、#3884、#3885、#3890、#3894）。水位 `reviewed_pr_through` 3895、`reviewed_issue_through` 3896。
 補審 3fea0a00：比對 fork commit 與上游 open PR #3830（head fbd14b44，未改版）diff 忠實套用（測試碼僅 1 行 context 差異，語意 100% 吻合）。確認 fd7c834f、db0d5fb6 記載與實際一致。詳見 [`DECISIONS.md`](DECISIONS.md) 同日條目。
+
+## 2026-12-26：整棵採用上游到 `88e768f`
+
+`d2ef2680..88e768f59` 共 1,217 個 commit 以三方合併算出結果樹，26 個衝突檔，壓成 `main` 上的單一 commit；水位推進到 `88e768f`，PR #4537、issue #4536。逐檔裁決與合併時補上的兩個放行漏洞見 [`DECISIONS.md`](DECISIONS.md) 同日條目。

@@ -10,6 +10,9 @@ const { spawn } = require('child_process');
 const { PassThrough } = require('stream');
 const {
   DEFAULT_STDIN_IDLE_TIMEOUT_MS,
+  getHookEventName,
+  getToolResult,
+  getToolResultText,
   readStdinRaw,
   resolveStdinIdleTimeout
 } = require('../../scripts/hooks/hook-input');
@@ -195,6 +198,27 @@ async function runTests() {
   else failed++;
 
   if (
+    await test('reads the tool result from Claude Code and from adapted payloads', async () => {
+      // Claude Code sends tool_response; Bash results carry stdout and stderr.
+      const bash = { stdout: 'out', stderr: 'err', interrupted: false, isImage: false };
+      assert.strictEqual(getToolResult({ tool_response: bash }), bash);
+      assert.strictEqual(getToolResultText({ tool_response: bash }), 'out\nerr');
+      assert.strictEqual(getToolResultText({ tool_response: { stdout: 'out', stderr: '' } }), 'out');
+      assert.strictEqual(getToolResultText({ tool_response: 'plain' }), 'plain');
+      // The Cursor adapter and older payloads send tool_output.
+      assert.strictEqual(getToolResultText({ tool_output: { output: 'adapted' } }), 'adapted');
+      assert.strictEqual(getToolResultText({ tool_output: 'legacy' }), 'legacy');
+      assert.strictEqual(getToolResultText({ tool_response: { stdout: 'new' }, tool_output: 'old' }), 'new');
+      // A result without text, or no result at all.
+      assert.strictEqual(getToolResultText({ tool_response: { filePath: '/tmp/a.txt', type: 'create' } }), '');
+      assert.strictEqual(getToolResultText({}), '');
+      assert.strictEqual(getToolResultText(null), '');
+    })
+  )
+    passed++;
+  else failed++;
+
+  if (
     await test('held-open stream with no input settles as truncated after the idle deadline', async () => {
       const { resultPromise } = readFromHeldOpenStream([]);
       const result = await settleWithin(resultPromise, STREAM_SETTLEMENT_TIMEOUT_MS, 'readStdinRaw');
@@ -344,6 +368,26 @@ async function runTests() {
       assert.strictEqual(stdout, '');
       assert.match(stderr, /--no-verify flag is not allowed/);
       assert.doesNotMatch(stderr, /incomplete stdin/);
+    })
+  )
+    passed++;
+  else failed++;
+
+  if (
+    await test('getHookEventName reads the payload event and falls back to CLAUDE_HOOK_EVENT_NAME', () => {
+      const env = { CLAUDE_HOOK_EVENT_NAME: 'PreToolUse' };
+      assert.strictEqual(getHookEventName({ hook_event_name: 'PostToolUseFailure' }, '', env), 'PostToolUseFailure');
+      assert.strictEqual(getHookEventName({ tool_name: 'Bash' }, '', env), 'PreToolUse');
+      assert.strictEqual(getHookEventName({ hook_event_name: '' }, '', env), 'PreToolUse');
+      assert.strictEqual(getHookEventName({ tool_name: 'Bash' }, '', {}), '');
+      // A parsed payload is never scanned, so an argument that mentions the key cannot pose as the event.
+      const nested = { tool_name: 'Write', tool_input: { content: '{"hook_event_name":"PostToolUse"}' } };
+      assert.strictEqual(getHookEventName(nested, JSON.stringify(nested), {}), '');
+      // A truncated payload that no longer parses still names its event in the raw text.
+      assert.strictEqual(getHookEventName(null, '{"hook_event_name":"PreToolUse","tool_input":{"command":"x', env), 'PreToolUse');
+      assert.strictEqual(getHookEventName(null, '{"hook_event_name":"PostToolUse","tool_inp', {}), 'PostToolUse');
+      assert.strictEqual(getHookEventName(null, '{"tool_name":"Bash"', env), 'PreToolUse');
+      assert.strictEqual(getHookEventName(null, undefined, {}), '');
     })
   )
     passed++;

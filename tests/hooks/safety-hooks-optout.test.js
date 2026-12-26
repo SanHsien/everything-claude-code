@@ -128,7 +128,7 @@ check('a crashing run-with-flags entry for a disabled security hook is not turne
     path.join(repoRoot, 'scripts', 'hooks', 'plugin-hook-bootstrap.js'),
     path.join(fake, 'scripts', 'hooks', 'plugin-hook-bootstrap.js')
   );
-  for (const file of ['hook-input.js', 'hook-input-limits.js', 'safety-hooks.js']) {
+  for (const file of ['hook-input.js', 'hook-input-limits.js', 'hook-watchdog.js', 'safety-hooks.js']) {
     fs.copyFileSync(path.join(repoRoot, 'scripts', 'hooks', file), path.join(fake, 'scripts', 'hooks', file));
   }
   const args = ['node', 'scripts/hooks/run-with-flags.js', 'pre:edit-write:gateguard-fact-force',

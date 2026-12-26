@@ -3,6 +3,7 @@
 const yaml = require('js-yaml');
 const { loadSkillTriggers } = require('./context-pack-registry');
 const { compileContextProfileWithRegistry } = require('./context-profiles');
+const { COMPANION_LIMITATION, companionInput, rankCompanions } = require('./context-neighbors');
 const { buildRetrievalIndex, searchRetrieval } = require('./context-retrieval');
 const { DEFAULT_REPO_ROOT, createSourceReader, digestObject } = require('./context-profile-support');
 
@@ -52,7 +53,22 @@ const MIN_ANCHOR_TERMS = 1;
 // v10: illustrative instructions do not supply or withdraw a direct request.
 // v11: a contrastive current-task instruction ends the preceding example scope.
 // v12: preserve current-main evidence floors and anchor checks.
-const ROUTING_POLICY_VERSION = 12;
+// v13: dynamic-content detection follows the host grammar: inline !`cmd` only at
+//      line start or after whitespace, plus the host-recognized ```! form.
+const ROUTING_POLICY_VERSION = 13;
+// Claude Code runs the inline form only when "!" starts a line or follows
+// whitespace (`KEY=!`cmd`` stays literal), so `assert_eq!` or `update!` code
+// spans are not dynamic. The fenced form is a code fence opened with ```!.
+// Source: code.claude.com/docs/en/skills, "Inject dynamic context".
+const DYNAMIC_INLINE = /(?:^|\s)!`[^`\n]*`/m;
+// The host parser also recognizes fences with deeper indentation or inline
+// prefixes. Keep every opening marker out of implicit admission, rather than
+// applying Markdown indentation rules the host does not enforce.
+const DYNAMIC_FENCED = /```!/;
+
+function hasDynamicContent(source) {
+  return DYNAMIC_INLINE.test(source) || DYNAMIC_FENCED.test(source);
+}
 const TASK_KEYS = new Set(['sessionId', 'taskId', 'revision', 'phase', 'query', 'explicitIds', 'proposedIds', 'noWorkflow']);
 
 const DIRECTIVE_VERB = /\b(use|apply|invoke|run|follow|load)\s+(the\s+)?/i;
@@ -204,14 +220,36 @@ function validateTask(task) {
 // Canonical source digests replace its independent cache/receipt authority.
 // Ranking now uses the hybrid retrieval engine (BM25-weighted fields fused
 // with hashed character n-gram vectors); see context-retrieval.js.
+function routingIndexFor(entries, excluded, triggers = {}) {
+  return buildRetrievalIndex(entries.filter(entry => !excluded.has(entry.id))
+    .map(entry => triggers[entry.id] ? { ...entry, triggers: triggers[entry.id] } : entry));
+}
+
 function candidatesFor(query, entries, excluded, admissible, triggers = {}) {
-  const available = entries.filter(entry => !excluded.has(entry.id))
-    .map(entry => triggers[entry.id] ? { ...entry, triggers: triggers[entry.id] } : entry);
-  const index = buildRetrievalIndex(available);
+  const index = routingIndexFor(entries, excluded, triggers);
   const candidates = searchRetrieval(index, query, { limit: MAX_CANDIDATES * 3 })
     .filter(candidate => admissible(candidate.id))
     .slice(0, MAX_CANDIDATES);
-  return { candidates };
+  return { candidates, index };
+}
+
+/** Installed non-ECC skills that also match the query, to list beside ECC's
+ * selection. They clear the same bar as an automatic load (score, matched
+ * terms, an anchor term in the skill's name) but are never loaded. */
+function companionsFor(index, query, neighborSet, { limit = MAX_CANDIDATES, top = null } = {}) {
+  return rankCompanions(index, query, neighborSet.neighbors, { minBm25: AUTO_ADMIT_MIN_BM25,
+    minTerms: AUTO_ADMIT_MIN_TERMS, minAnchorTerms: MIN_ANCHOR_TERMS, margin: AUTO_ADMIT_MARGIN, limit, top });
+}
+
+// Result fields for companions. Without neighbors there are none, so the
+// result is byte-identical. With them, companions are recomputed on every
+// resolve (reuse, manual and no-workflow included, so a declined proposal
+// still lists them) and stay out of the binding and receipt: they never change
+// what ECC loads.
+function companionListing(neighborSet, indexFor, query, top) {
+  if (!neighborSet) return { fields: {}, limitations: [] };
+  return { fields: { neighborsDigest: neighborSet.neighborsDigest, companions: companionsFor(indexFor(), query, neighborSet, { top }) },
+    limitations: [COMPANION_LIMITATION] };
 }
 
 function verifiedResource(entry, sourcePath, reader) {
@@ -234,7 +272,7 @@ function policyFor(entry, reader) {
     manualOnly ||= document?.policy?.allow_implicit_invocation === false;
   }
   return { manualOnly, authority: ['allowed-tools', 'tools', 'context', 'agent', 'hooks'].some(key => metadata[key] !== undefined),
-    dynamic: /!`/.test(source) };
+    dynamic: hasDynamicContent(source) };
 }
 
 // Admission denials carry stable codes so callers can tell a skill that may
@@ -328,12 +366,17 @@ function routingEntries({ repoRoot = DEFAULT_REPO_ROOT, profileId = 'lean@1', ta
  * @param {object} options.task Task identity, query, and explicit or proposed skill IDs.
  * @param {boolean} [options.load=false] Include verified resource contents in the result.
  * @param {object|null} [options.previous=null] Receipt reusable only when its binding matches.
+ * @param {Array|object|null} [options.neighbors=null] Installed non-ECC skills (source, name, description)
+ *   or an ecc.context-neighbors.v1 snapshot. Matching ones are listed as companions; ECC's selection,
+ *   candidates and receipt are unchanged. Omitted or empty leaves the result unchanged.
  * @returns {object} Selection decision, candidates, verified resources, and a bound receipt.
  */
 function resolveTaskContext({ repoRoot = DEFAULT_REPO_ROOT, task, profileId = 'lean@1', target = 'codex',
-  selectionMode = 'auto', include = [], exclude = [], load = false, previous = null, expectedDigest = null } = {}) {
+  selectionMode = 'auto', include = [], exclude = [], load = false, previous = null, expectedDigest = null,
+  neighbors = null } = {}) {
   validateTask(task);
   validatePrevious(previous);
+  const neighborSet = companionInput(neighbors);
   // One registry load serves the plan and the selection; skill bytes are
   // still verified against it when they are read.
   const { registry, plan } = compileContextProfileWithRegistry({ repoRoot, profileId, target, selectionMode, include, exclude });
@@ -351,11 +394,14 @@ function resolveTaskContext({ repoRoot = DEFAULT_REPO_ROOT, task, profileId = 'l
   const bindingDigest = digestObject({ ...taskBinding, planDigest: plan.planDigest,
     routingPolicyVersion: ROUTING_POLICY_VERSION, triggersDigest: digestObject(triggers),
     queryDigest: digestObject(task.query || '') });
-  const reused = Boolean(previous && previous.bindingDigest === bindingDigest && !task.noWorkflow
+  const noWorkflow = Boolean(task.noWorkflow);
+  const reused = Boolean(previous && previous.bindingDigest === bindingDigest && !noWorkflow && previous.noWorkflow === false
     && ['selected', 'none'].includes(previous.decision) && !explicitIds.length && !proposedIds.length);
   const admissible = admissibility(byId, excluded, reader);
-  const { candidates } = task.noWorkflow || selectionMode === 'manual' || reused
-    ? { candidates: [] } : candidatesFor(task.query || '', registry.entries, excluded, admissible, triggers);
+  const { candidates, index } = task.noWorkflow || selectionMode === 'manual' || reused
+    ? { candidates: [], index: null } : candidatesFor(task.query || '', registry.entries, excluded, admissible, triggers);
+  const listing = companionListing(neighborSet, () => index || routingIndexFor(registry.entries, excluded, triggers),
+    task.query || '', candidates[0] || null);
   // Auto admission: free-text routing loads the ranked top skill only on
   // unambiguous evidence, or when the query is an explicit directive citation
   // of exactly one skill (for example "Use the X skill"). Mere mentions —
@@ -398,7 +444,7 @@ function resolveTaskContext({ repoRoot = DEFAULT_REPO_ROOT, task, profileId = 'l
       : proposedIds.length ? proposedIds : autoSelection ? [autoSelection.id] : [];
   const effectiveExplicit = reused ? previous.explicitIds : explicitIds;
   const selectedIds = selectedClosure(requested, new Set(effectiveExplicit), byId, excluded, reader);
-  const selectionDigest = digestObject({ bindingDigest, selectedIds, explicitIds: effectiveExplicit });
+  const selectionDigest = digestObject({ bindingDigest, selectedIds, explicitIds: effectiveExplicit, noWorkflow });
   if (expectedDigest && expectedDigest !== selectionDigest) throw new Error('Task selection is stale; resolve again before loading');
   const resources = load && selectionMode !== 'suggest' ? readSelected(selectedIds, byId, reader) : [];
   const loadedIds = [...new Set(resources.map(resource => resource.id))].sort();
@@ -409,18 +455,20 @@ function resolveTaskContext({ repoRoot = DEFAULT_REPO_ROOT, task, profileId = 'l
   const decision = selectedIds.length ? 'selected' : reason === 'agent-selection-required' ? 'pending' : 'none';
   const receiptValue = { schemaVersion: 'ecc.task-context-receipt.v1', ...taskBinding, bindingDigest,
     selectionDigest, profileId: plan.profileId, selectionMode, target, registryDigest: registry.registryDigest,
-    decision, selectedIds, explicitIds: effectiveExplicit, loadedIds,
+    decision, selectedIds, explicitIds: effectiveExplicit, loadedIds, noWorkflow,
     resources: resources.map(({ content: _content, ...resource }) => resource) };
   if (autoSelection) receiptValue.autoSelection = autoSelection;
   return { schemaVersion: 'ecc.task-context.v1', profileId: plan.profileId, selectionMode, target,
     reason, reused, selectedIds, loadedIds, candidates, resources, fallback,
+    ...listing.fields,
     activation: loadedIds.length ? 'context-returned' : 'proposed', nativeInvocation: 'unobserved',
     enforcement: 'prompt-advisory', maxContextBytes: MAX_CONTEXT_BYTES,
     receipt: { ...receiptValue, receiptDigest: digestObject(receiptValue) },
     limitations: ['Context returned by this command is data for the calling agent; native invocation and execution are unobserved.',
       'Auto mode admits a ranked skill only on calibrated unambiguous evidence or a single cited skill name; ambiguous routing still requires an explicit ID or an admitted agent proposal.',
       'Selection grants no tools, hooks, network access, installation or persistent configuration changes.',
-      'The byte cap is an output bound, not a measured native token budget. Declared workflow dependencies remain incomplete.'] };
+      'The byte cap is an output bound, not a measured native token budget. Declared workflow dependencies remain incomplete.',
+      ...listing.limitations] };
 }
 
 /** After a bounded proposal admitted nothing despite proposing a candidate,
@@ -438,4 +486,5 @@ function resolveDeclinedFallback(options, selection) {
     receipt: { ...receiptValue, receiptDigest: digestObject(receiptValue) } };
 }
 
-module.exports = { hasSuggestionEvidence, resolveTaskContext, resolveDeclinedFallback, routingEntries };
+module.exports = { ROUTING_POLICY_VERSION, companionsFor, hasDynamicContent, hasSuggestionEvidence, resolveTaskContext, resolveDeclinedFallback,
+  routingEntries };

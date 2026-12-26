@@ -5,13 +5,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from llm.cli.selector import save_config
+from llm.cli.selector import interactive_select, save_config
 from llm.core.types import LLMInput, Message, ProviderType, Role
 from llm.providers import (
     AstraflowCNProvider,
     AstraflowProvider,
     AtlasProvider,
     ClaudeProvider,
+    MiniMaxProvider,
     OllamaProvider,
     OpenAIProvider,
     get_provider,
@@ -50,6 +51,11 @@ class TestGetProvider:
         provider = get_provider("atlas")
         assert isinstance(provider, AtlasProvider)
         assert provider.provider_type == ProviderType.ATLAS
+
+    def test_get_minimax_provider(self):
+        provider = get_provider("minimax")
+        assert isinstance(provider, MiniMaxProvider)
+        assert provider.provider_type == ProviderType.MINIMAX
 
     def test_get_provider_by_enum(self):
         provider = get_provider(ProviderType.CLAUDE)
@@ -108,6 +114,16 @@ class TestGetProvider:
         provider = get_provider()
 
         assert isinstance(provider, AstraflowCNProvider)
+
+
+def test_default_selector_includes_minimax(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    answers = iter(["2", "1"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    monkeypatch.chdir(tmp_path)
+
+    assert interactive_select() == ("minimax", "MiniMax-M3.1-Flash")
 
 
 class TestSelectedModel:
@@ -256,7 +272,7 @@ class TestSelectedModel:
     def test_unpaired_saved_model_does_not_override_default_provider(self, tmp_path: Path) -> None:
         tmp_path.joinpath(".llm.env").write_text("LLM_MODEL=orphan-model\n")
 
-        assert get_provider().get_default_model() == "claude-sonnet-4-6"
+        assert get_provider().get_default_model() == "claude-sonnet-5-5"
 
     @pytest.mark.parametrize("saved_provider", [None, "", "   ", '""', "'  '"])
     def test_missing_or_blank_saved_provider_ignores_unpaired_model(
@@ -268,7 +284,7 @@ class TestSelectedModel:
         provider = get_provider()
 
         assert provider.provider_type == ProviderType.CLAUDE
-        assert provider.get_default_model() == "claude-sonnet-4-6"
+        assert provider.get_default_model() == "claude-sonnet-5-5"
 
     @pytest.mark.parametrize("explicit", [False, True])
     def test_blank_saved_provider_preserves_provider_and_model_overrides(

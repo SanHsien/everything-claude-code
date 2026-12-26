@@ -14,6 +14,7 @@ User request → Claude picks a tool → PreToolUse hook runs → Tool executes 
 - **Stop** hooks run after each Claude response.
 - **SessionStart/SessionEnd** hooks run at session lifecycle boundaries.
 - **PreCompact** hooks run before context compaction, useful for saving state.
+- **UserPromptSubmit** hooks run when the user submits a prompt, before Claude sees it. Their JSON output can inject `additionalContext` for the turn (used by `user-prompt:context-gate` to run an end-of-session checkpoint protocol at high context usage). **Enforcement is opt-in**: by default the gate runs in `advisory` mode — completely inert, doing no per-prompt work and suppressing nothing. Setting `ECC_CONTEXT_GATE_MODE=enforce` turns on the protocol: at or above the gate threshold it orders a clean stopping point and a session-scoped checkpoint (written under the handoff dir, never the project root), and the advisory hooks defer — `suggest-compact` and `ecc-context-monitor` suppress their `/compact` suggestions and context warnings (via `scripts/lib/context-gate-state.js`) so the gate owns end-of-session messaging without contradiction. When the gate cannot evaluate usage (missing/unreadable transcript), or is left in advisory mode, those hooks keep their own warnings.
 
 ## Hooks in This Plugin
 
@@ -51,6 +52,7 @@ idempotent updates and safe uninstall. On Windows, the Claude config root is
 | **Dev server blocker** | `Bash` | Blocks `npm run dev` etc. outside tmux — ensures log access | 2 (blocks) |
 | **Tmux reminder** | `Bash` | Suggests tmux for long-running commands (npm test, cargo build, docker) | 0 (warns) |
 | **Git push reminder** | `Bash` | Reminds to review changes before `git push` | 0 (warns) |
+| **Destructive command block** | `Bash` | Opt-in (`ECC_BLOCK_DESTRUCTIVE=1`): hard-blocks the commands GateGuard classifies as destructive (`rm -rf`, `git push --force`, `git reset --hard`, ...) with no retry | 2 (blocks) |
 | **Pre-commit quality check** | `Bash` | Runs quality checks before `git commit`: lints staged files, validates commit message format when provided via `-m/--message`, detects console.log/debugger/secrets | 2 (blocks critical) / 0 (warns) |
 | **Doc file warning** | `Write` | Warns about non-standard `.md`/`.txt` files (allows README, CLAUDE, CONTRIBUTING, CHANGELOG, LICENSE, SKILL, docs/, skills/); cross-platform path handling | 0 (warns) |
 | **Strategic compact** | `Edit\|Write` | Suggests manual `/compact` at logical intervals (every ~50 tool calls) | 0 (warns) |
@@ -320,3 +322,29 @@ Hook logic is implemented in Node.js scripts for cross-platform behavior on Wind
 - [rules/common/hooks.md](../rules/common/hooks.md) — Hook architecture guidelines
 - [skills/strategic-compact/](../skills/strategic-compact/) — Strategic compaction skill
 - [scripts/hooks/](../scripts/hooks/) — Hook script implementations
+
+### Opt-in TypeScript repair on Stop
+
+The Stop hook can report TypeScript errors in edited files to Claude Code. Set
+`ECC_STOP_BUILD_FIX=1` in the Claude Code environment to also request one
+`/build-fix` attempt for the reported files, followed by another project
+typecheck. With the variable unset or set to another value, the Stop response
+contains only the diagnostics. The agent handles edits and rechecking under its
+current permissions.
+
+The hook consumes its edit list before processing it. Claude Code sets
+`stop_hook_active` on a follow-up Stop, so the hook lets that Stop finish even
+if more edits were made or errors persist. A later turn that edits a file can
+request repair again, including for a pre-existing error in that file.
+
+The Stop response includes up to 10 matching diagnostics across all checked
+projects and up to 4,000 characters including any repair guidance. Each
+diagnostic identifies the edited file's full path, so matching filenames in
+different projects stay distinguishable. A successful compiler run, a timeout,
+a launch failure, or a result without a matching TypeScript error allows Stop
+to finish. An interrupted check or launch failure logs its project and failure
+detail to stderr.
+
+Regression tests exercise the Stop response, compiler result handling, output
+limits, and follow-up guard. They use simulated compiler output. A live Claude
+Code repair and successful recompilation remain unverified.

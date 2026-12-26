@@ -5,67 +5,120 @@ const { readStdinRaw, resolveMaxStdin } = require('./hook-input');
 const { isHookEnabled } = require('../lib/hook-flags');
 const { hasActivePreBashSafetyHook, safetyBlock } = require('./safety-hooks');
 
-const maxStdin = resolveMaxStdin(process.env.ECC_HOOK_INPUT_MAX_BYTES, {
-  writeDiagnostic: message => process.stderr.write(message)
-});
+/** Loaded on use, so a sub-hook that cannot load is handled after the opt-out checks. */
+function loadDispatcher() {
+  return require('./bash-hook-dispatcher');
+}
 
-readStdinRaw(process.stdin, {
-  maxStdin,
-  truncated: /^(1|true|yes)$/i.test(
-    String(process.env.ECC_HOOK_INPUT_TRUNCATED_UPSTREAM || '')
-  )
-}).then(({ raw, truncated }) => {
-  if (!isHookEnabled('pre:bash:dispatcher', {
-    profiles: 'minimal,standard,strict'
-  })) {
-    process.exitCode = 0;
-    return;
-  }
-
-  // When every security sub-hook has been switched off by the user the
-  // dispatcher only has reminders and helpers left, so an oversized request or
-  // a sub-hook that cannot load is not a reason to block.
-  if (truncated) {
-    if (!hasActivePreBashSafetyHook()) {
-      process.stderr.write(
-        `[Hook] stdin exceeded ${maxStdin} bytes for pre:bash:dispatcher; no security sub-hook is enabled, skipping\n`
-      );
-      process.exitCode = 0;
-      return;
-    }
-    process.stderr.write(
-      `[Hook] stdin exceeded ${maxStdin} bytes for pre:bash:dispatcher; blocking because safety checks require the complete request\n`
-    );
-    process.exitCode = 2;
-    return;
-  }
-
-  // Load the sub-hooks only now, after the opt-out checks above.
-  let runPreBash;
+/**
+ * Runs the pre-Bash dispatcher on an already-read payload and returns
+ * { stdout, stderr, exitCode } without touching the process. The CLI below
+ * and plugin-hook-bootstrap.js (in-process, one Node startup instead of two)
+ * share it, so both paths make the same decision for the same input.
+ */
+function runEntry(raw, { truncated = false, maxStdin } = {}) {
   try {
-    ({ runPreBash } = require('./bash-hook-dispatcher'));
-  } catch (error) {
-    if (!hasActivePreBashSafetyHook()) {
-      process.stderr.write(
-        `[Hook] pre-bash dispatcher could not load (${error.message}); no security sub-hook is enabled, skipping\n`
-      );
-      process.exitCode = 0;
-      return;
+    if (!isDispatcherEnabled()) {
+      return { stdout: '', stderr: '', exitCode: 0 };
     }
-    process.stderr.write(
-      `${safetyBlock('pre:bash:dispatcher', `dispatcher could not load: ${error.message}`).stderr}\n`
-    );
-    process.exitCode = 2;
-    return;
-  }
 
-  const result = runPreBash(raw);
-  if (result.stderr) {
-    process.stderr.write(result.stderr);
+    // With every security sub-hook switched off by the user, only reminders and
+    // helpers are left: an oversized request or a sub-hook that cannot load is
+    // then not a reason to block.
+    if (truncated && !hasActivePreBashSafetyHook()) {
+      return {
+        stdout: '',
+        stderr: `[Hook] stdin exceeded ${maxStdin} bytes for pre:bash:dispatcher; no security sub-hook is enabled, skipping\n`,
+        exitCode: 0
+      };
+    }
+    if (truncated) {
+      return {
+        stdout: '',
+        stderr: `[Hook] stdin exceeded ${maxStdin} bytes for pre:bash:dispatcher; blocking because safety checks require the complete request\n`,
+        exitCode: 2
+      };
+    }
+
+    let runPreBash;
+    try {
+      ({ runPreBash } = loadDispatcher());
+    } catch (error) {
+      if (!hasActivePreBashSafetyHook()) {
+        return {
+          stdout: '',
+          stderr: `[Hook] pre-bash dispatcher could not load (${error.message}); no security sub-hook is enabled, skipping\n`,
+          exitCode: 0
+        };
+      }
+      return {
+        stdout: '',
+        stderr: `${safetyBlock('pre:bash:dispatcher', `dispatcher could not load: ${error.message}`).stderr}\n`,
+        exitCode: 2
+      };
+    }
+
+    const result = runPreBash(raw);
+    return { stdout: result.output, stderr: result.stderr || '', exitCode: result.exitCode };
+  } catch (error) {
+    return {
+      stdout: '',
+      stderr: `[Hook] pre-bash dispatcher failed: ${error.message}\n`,
+      exitCode: hasActivePreBashSafetyHook() ? 2 : 0
+    };
   }
-  process.stdout.write(result.output);
-  process.exitCode = result.exitCode;
-}).catch(error => {
-  process.stderr.write(`[Hook] pre-bash dispatcher failed: ${error.message}\n`);
-  process.exitCode = hasActivePreBashSafetyHook() ? 2 : 0;
-});
+}
+
+function isDispatcherEnabled() {
+  return isHookEnabled('pre:bash:dispatcher', {
+    profiles: 'minimal,standard,strict'
+  });
+}
+
+/**
+ * True when runEntry() may run synchronous child-process work (git, linters)
+ * for this payload. An in-process caller cannot interrupt that work, so it
+ * must run this entry in a supervised child process with a timeout instead.
+ */
+function needsSupervisedChild(raw, { truncated = false } = {}) {
+  if (truncated || !isDispatcherEnabled()) {
+    return false;
+  }
+  // A dispatcher that cannot load is reported by runEntry(), which needs no child.
+  let preBashMayBlock;
+  try {
+    ({ preBashMayBlock } = loadDispatcher());
+  } catch {
+    return false;
+  }
+  return preBashMayBlock(raw);
+}
+
+function main() {
+  const maxStdin = resolveMaxStdin(process.env.ECC_HOOK_INPUT_MAX_BYTES, {
+    writeDiagnostic: message => process.stderr.write(message)
+  });
+
+  return readStdinRaw(process.stdin, {
+    maxStdin,
+    truncated: /^(1|true|yes)$/i.test(
+      String(process.env.ECC_HOOK_INPUT_TRUNCATED_UPSTREAM || '')
+    )
+  }).then(({ raw, truncated }) => {
+    const result = runEntry(raw, { truncated, maxStdin });
+    if (result.stderr) {
+      process.stderr.write(result.stderr);
+    }
+    process.stdout.write(result.stdout);
+    process.exitCode = result.exitCode;
+  });
+}
+
+if (require.main === module) {
+  main().catch(error => {
+    process.stderr.write(`[Hook] pre-bash dispatcher failed: ${error.message}\n`);
+    process.exitCode = hasActivePreBashSafetyHook() ? 2 : 0;
+  });
+}
+
+module.exports = { needsSupervisedChild, runEntry };

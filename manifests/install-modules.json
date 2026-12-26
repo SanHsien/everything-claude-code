@@ -14,6 +14,7 @@
         "cursor",
         "copilot",
         "antigravity",
+        "antigravity-home",
         "codebuddy",
         "joycode",
         "qwen",
@@ -21,6 +22,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [],
@@ -42,6 +44,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "codebuddy",
@@ -51,6 +54,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [],
@@ -68,6 +72,8 @@
         "scripts/harness-audit.js",
         "scripts/skills-health.js",
         "scripts/lib/skill-evolution",
+        "scripts/lib/atomic-write.js",
+        "scripts/lib/install/claude-settings-lock.js",
         "scripts/lib/astra-review",
         "scripts/ci/validate-skill-host-compat.js",
         "scripts/ci/validate-skills.js"
@@ -78,6 +84,7 @@
         "cursor",
         "copilot",
         "antigravity",
+        "antigravity-home",
         "opencode",
         "codebuddy",
         "joycode",
@@ -86,6 +93,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [
@@ -109,7 +117,9 @@
         "claude-project",
         "cursor",
         "opencode",
-        "codebuddy"
+        "codebuddy",
+        "antigravity",
+        "antigravity-home"
       ],
       "dependencies": [],
       "defaultInstall": true,
@@ -161,6 +171,7 @@
         "cursor",
         "copilot",
         "antigravity",
+        "antigravity-home",
         "codex",
         "gemini",
         "opencode",
@@ -171,6 +182,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [
@@ -190,6 +202,7 @@
         "skills/api-design",
         "skills/backend-patterns",
         "skills/bengali-nlp",
+        "skills/yoruba-localization-testing",
         "skills/coding-standards",
         "skills/compose-multiplatform-patterns",
         "skills/contract-first",
@@ -235,6 +248,8 @@
         "skills/react-testing",
         "skills/rust-patterns",
         "skills/rust-testing",
+        "skills/godot-patterns",
+        "skills/godot-testing",
         "skills/springboot-patterns",
         "skills/springboot-tdd",
         "skills/springboot-verification",
@@ -256,13 +271,15 @@
         "skills/nuxt4-patterns",
         "skills/react-native-patterns",
         "skills/tinystruct-patterns",
-        "skills/vite-patterns"
+        "skills/vite-patterns",
+        "skills/leanrea"
       ],
       "targets": [
         "claude",
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -305,6 +322,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -332,6 +350,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "gemini",
@@ -343,6 +362,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [
@@ -364,6 +384,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "opencode",
         "codebuddy",
@@ -373,6 +394,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [
@@ -404,6 +426,7 @@
         "skills/hookify-rules",
         "skills/iterative-retrieval",
         "skills/plan-canvas",
+        "skills/ui-canvas",
         "skills/plankton-code-quality",
         "skills/production-audit",
         "skills/skill-comply",
@@ -445,6 +468,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -455,6 +479,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [
@@ -476,6 +501,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "opencode",
         "codebuddy",
@@ -485,6 +511,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [
@@ -513,6 +540,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -545,6 +573,7 @@
         "skills/nodejs-keccak256",
         "skills/perl-security",
         "skills/quarkus-security",
+        "skills/rails-security",
         "skills/security-review",
         "skills/security-scan",
         "skills/security-bounty-hunter",
@@ -555,13 +584,15 @@
         "skills/healthcare-cdss-patterns",
         "skills/healthcare-emr-patterns",
         "skills/healthcare-eval-harness",
-        "skills/safety-guard"
+        "skills/safety-guard",
+        "skills/web-perimeter-owasp-2025-audit"
       ],
       "targets": [
         "claude",
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -586,6 +617,7 @@
         "skills/exa-search",
         "skills/research-ops",
         "skills/osint-investigation",
+        "skills/scientific-db-openalex-database",
         "skills/scientific-db-pubmed-database",
         "skills/scientific-db-uspto-database",
         "skills/scientific-pkg-gget",
@@ -598,6 +630,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -631,13 +664,15 @@
         "skills/brand-discovery",
         "skills/competitive-platform-analysis",
         "skills/competitive-report-structure",
-        "skills/marketing-campaign"
+        "skills/marketing-campaign",
+        "skills/metric-reconciliation"
       ],
       "targets": [
         "claude",
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -685,6 +720,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -714,6 +750,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -746,6 +783,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "opencode",
         "codebuddy",
@@ -772,6 +810,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "gemini",
@@ -783,6 +822,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [
@@ -804,6 +844,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "gemini",
@@ -814,7 +855,8 @@
         "zed",
         "hermes",
         "openclaw",
-        "kimi"
+        "kimi",
+        "kimi-home"
       ],
       "dependencies": [
         "platform-configs"
@@ -830,13 +872,15 @@
       "paths": [
         "skills/crosspost",
         "skills/x-api",
-        "skills/social-publisher"
+        "skills/social-publisher",
+        "skills/short-video-distribution"
       ],
       "targets": [
         "claude",
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -935,6 +979,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -951,6 +996,26 @@
       "stability": "stable"
     },
     {
+      "id": "config-health",
+      "kind": "skills",
+      "description": "Runtime configuration integrity monitoring for Claude Code (Claude-only; SessionStart by default, PreToolUse opt-in).",
+      "paths": [
+        "skills/config-health",
+        "scripts/config-health.py",
+        "scripts/config_health_constants.py",
+        "scripts/config_health_paths.py",
+        "scripts/config_health_scan.py"
+      ],
+      "targets": [
+        "claude",
+        "claude-project"
+      ],
+      "dependencies": [],
+      "defaultInstall": false,
+      "cost": "light",
+      "stability": "beta"
+    },
+    {
       "id": "agentic-patterns",
       "kind": "skills",
       "description": "Agentic engineering, autonomous loops, agent harness construction, and LLM pipeline optimization skills.",
@@ -963,7 +1028,7 @@
         "skills/ai-first-engineering",
         "skills/autonomous-loops",
         "skills/blueprint",
-        "skills/claude-devfleet",
+        "skills/devfleet",
         "skills/content-hash-cache-pattern",
         "skills/continuous-agent-loop",
         "skills/cost-aware-llm-pipeline",
@@ -980,6 +1045,7 @@
         "skills/token-budget-advisor",
         "skills/team-builder",
         "skills/agent-payment-x402",
+        "skills/roundhouse-x402",
         "skills/autonomous-agent-harness",
         "skills/gan-style-harness",
         "skills/hermes-imports",
@@ -999,6 +1065,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -1035,6 +1102,8 @@
         "skills/homelab-vlan-segmentation",
         "skills/homelab-wireguard-vpn",
         "skills/kubernetes-patterns",
+        "skills/platform-factory",
+        "skills/terraform-patterns",
         "skills/uncloud"
       ],
       "targets": [
@@ -1042,6 +1111,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -1072,6 +1142,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -1110,6 +1181,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -1138,6 +1210,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "copilot",
         "opencode",
@@ -1373,6 +1446,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "opencode",
         "codebuddy",
@@ -1382,6 +1456,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [
@@ -1433,6 +1508,7 @@
         "claude-project",
         "cursor",
         "antigravity",
+        "antigravity-home",
         "codex",
         "opencode",
         "codebuddy",
@@ -1442,11 +1518,42 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal"
       ],
       "dependencies": [
         "workflow-quality"
       ],
+      "defaultInstall": false,
+      "cost": "light",
+      "stability": "beta"
+    },
+    {
+      "id": "ecc-contribution-review",
+      "kind": "skills",
+      "description": "Optional skill contribution review packet workflow for ECC repositories.",
+      "paths": [
+        "skills/ecc-contribution-review"
+      ],
+      "targets": [
+        "claude",
+        "claude-project",
+        "cursor",
+        "antigravity",
+        "codex",
+        "copilot",
+        "opencode",
+        "codebuddy",
+        "joycode",
+        "qwen",
+        "zed",
+        "hermes",
+        "openclaw",
+        "kimi",
+        "kimi-home",
+        "adal"
+      ],
+      "dependencies": [],
       "defaultInstall": false,
       "cost": "light",
       "stability": "beta"
@@ -1466,6 +1573,7 @@
         "cursor",
         "copilot",
         "antigravity",
+        "antigravity-home",
         "opencode",
         "codebuddy",
         "joycode",
@@ -1474,6 +1582,7 @@
         "hermes",
         "openclaw",
         "kimi",
+        "kimi-home",
         "adal",
         "codex",
         "gemini"

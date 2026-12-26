@@ -72,6 +72,20 @@ function planCopilotRuleOperations(module, normalizedSourcePath, targetRoot, rep
 
 function planSourcePathOperations(module, sourceRelativePath, targetRoot, repoRoot) {
   const normalizedSourcePath = normalizeRelativePath(sourceRelativePath);
+  if (['skills/plankton-code-quality', 'skills/plankton-code-quality/SKILL.md'].includes(normalizedSourcePath)) {
+    return [
+      createManagedOperation({
+        moduleId: module.id,
+        sourceRelativePath: 'manifests/install-assets/copilot-plankton-quality-skill.md',
+        destinationPath: path.join(targetRoot, 'skills', 'plankton-code-quality', 'SKILL.md'),
+      }),
+      createManagedOperation({
+        moduleId: module.id,
+        sourceRelativePath: 'scripts/copilot-quality.cjs',
+        destinationPath: path.join(targetRoot, 'ecc', 'scripts', 'quality', 'copilot-quality.cjs'),
+      }),
+    ];
+  }
 
   if (hasPrefix(normalizedSourcePath, 'agents')) {
     return [
@@ -137,7 +151,7 @@ module.exports = createInstallTargetAdapter({
     const { repoRoot, projectRoot, homeDir } = input;
     const targetRoot = adapter.resolveRoot({ repoRoot, projectRoot, homeDir });
 
-    return modules.flatMap(module => {
+    const operations = modules.flatMap(module => {
       const paths = Array.isArray(module.paths) ? module.paths : [];
       return paths
         .filter(supportsCopilotSourcePath)
@@ -148,5 +162,13 @@ module.exports = createInstallTargetAdapter({
           repoRoot
         ));
     });
+    const helper = operations.find(operation => COPILOT_HELPER_PATHS.has(operation.sourceRelativePath));
+    if (!helper) return operations;
+    // Keep managed helpers executable when the host project uses ES modules.
+    return [...operations, createManagedOperation({
+      moduleId: helper.moduleId,
+      sourceRelativePath: 'manifests/install-assets/commonjs-scripts-package.json',
+      destinationPath: path.join(targetRoot, 'ecc', 'scripts', 'package.json'),
+    })];
   },
 });

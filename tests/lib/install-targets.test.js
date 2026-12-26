@@ -52,6 +52,95 @@ function runTests() {
     assert.ok(targets.includes('joycode'), 'Should include joycode target');
     assert.ok(targets.includes('qwen'), 'Should include qwen target');
     assert.ok(targets.includes('zed'), 'Should include zed target');
+    assert.ok(targets.includes('mistral-vibe'), 'Should include mistral-vibe target');
+    assert.ok(targets.includes('grok'), 'Should include grok target');
+  })) passed++; else failed++;
+
+  if (test('grok home adapter does not copy hooks or root MCP without adapter consent', () => {
+    const grok = getInstallTargetAdapter('grok');
+    const homeDir = '/Users/example';
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-grok-target-'));
+    fs.writeFileSync(path.join(repoRoot, '.mcp.json'), JSON.stringify({
+      mcpServers: { 'chrome-devtools': { command: 'npx' } },
+    }));
+    const modules = [
+      { id: 'hooks-runtime', paths: ['hooks', 'hooks/hooks.json'] },
+      { id: 'mcp', paths: ['.mcp.json', 'mcp-configs'] },
+      { id: 'skills', paths: ['skills'] },
+    ];
+    try {
+      const denied = grok.planOperations({ homeDir, repoRoot, modules });
+      const deniedPaths = denied.map((operation) => String(operation.sourceRelativePath).replace(/\\/g, '/'));
+      assert.ok(deniedPaths.includes('skills'));
+      assert.ok(!deniedPaths.some((item) => item === 'hooks' || item.startsWith('hooks/')));
+      assert.ok(!deniedPaths.some((item) => item === '.mcp.json' || item.startsWith('mcp-configs')));
+
+      const allowed = grok.planOperations({
+        homeDir,
+        repoRoot,
+        modules,
+        trust: true,
+        consent: { hooks: true },
+      });
+      const allowedPaths = allowed.map((operation) => String(operation.sourceRelativePath).replace(/\\/g, '/'));
+      const hooksManifestDestination = path.join(homeDir, '.grok', 'plugins', 'ecc', 'hooks', 'hooks.json');
+      assert.strictEqual(
+        allowed.filter((operation) => operation.destinationPath === hooksManifestDestination).length,
+        1
+      );
+      assert.ok(!allowedPaths.some((item) => item === '.mcp.json' || item.startsWith('mcp-configs')));
+
+      const mcpAllowed = grok.planOperations({
+        homeDir,
+        repoRoot,
+        modules,
+        trust: true,
+        consent: { mcp: { 'chrome-devtools': true } },
+      });
+      const mcpPaths = mcpAllowed.map((operation) => String(operation.sourceRelativePath).replace(/\\/g, '/'));
+      assert.ok(mcpPaths.includes('.mcp.json'));
+      assert.ok(mcpAllowed.some((operation) => (
+        operation.contentTransform
+        && operation.contentTransform.type === 'json-filter-object-keys'
+        && operation.contentTransform.path.join('.') === 'mcpServers'
+        && operation.contentTransform.keys.includes('chrome-devtools')
+      )));
+      assert.ok(!mcpPaths.some((item) => item === 'hooks' || item.startsWith('hooks/')));
+    } finally {
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  })) passed++; else failed++;
+
+  if (test('grok MCP consent rejects malformed configs and unknown capabilities', () => {
+    const grok = getInstallTargetAdapter('grok');
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-grok-mcp-'));
+    try {
+      fs.writeFileSync(path.join(tempRoot, '.mcp.json'), '{"mcpServers": []}\n');
+      assert.throws(
+        () => grok.planOperations({
+          homeDir: tempRoot,
+          repoRoot: tempRoot,
+          modules: [],
+          trust: true,
+          consent: { mcp: { 'unknown-mcp': true } },
+        }),
+        /mcpServers object/
+      );
+
+      fs.writeFileSync(path.join(tempRoot, '.mcp.json'), '{"mcpServers": {"known-mcp": {}}}\n');
+      assert.throws(
+        () => grok.planOperations({
+          homeDir: tempRoot,
+          repoRoot: tempRoot,
+          modules: [],
+          trust: true,
+          consent: { mcp: { 'unknown-mcp': true } },
+        }),
+        /Unknown Grok MCP capability: unknown-mcp/
+      );
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   })) passed++; else failed++;
 
   if (test('resolves cursor adapter root and install-state path from project root', () => {
@@ -148,6 +237,34 @@ function runTests() {
       )),
       'Should keep every managed operation inside .kimi-code'
     );
+  })) passed++; else failed++;
+
+  if (test('plans project-agnostic Kimi home installation without global MCP', () => {
+    const repoRoot = path.join(__dirname, '..', '..');
+    const homeDir = '/workspace/home';
+    const plan = planInstallTargetScaffold({
+      target: 'kimi-home',
+      repoRoot,
+      homeDir,
+      projectRoot: '/workspace/ignored-project',
+      modules: [
+        { id: 'agents-core', paths: ['.agents', 'agents', 'AGENTS.md'] },
+        { id: 'platform-configs', paths: ['.kimi', '.kimi-code', '.cursor', 'mcp-configs'] },
+        { id: 'workflow-quality', paths: ['skills/tdd-workflow'] },
+      ],
+    });
+
+    assert.strictEqual(plan.adapter.id, 'kimi-home');
+    assert.strictEqual(plan.adapter.kind, 'home');
+    assert.strictEqual(plan.targetRoot, path.join(homeDir, '.kimi-code'));
+    assert.strictEqual(plan.installStatePath, path.join(homeDir, '.kimi-code', 'ecc-install-state.json'));
+    assert.ok(plan.operations.some(operation => operation.sourceRelativePath === '.agents/skills' && operation.destinationPath === path.join(plan.targetRoot, 'skills')));
+    assert.ok(plan.operations.some(operation => operation.sourceRelativePath === 'AGENTS.md' && operation.destinationPath === path.join(plan.targetRoot, 'AGENTS.md')));
+    assert.ok(plan.operations.some(operation => operation.sourceRelativePath === 'skills/tdd-workflow' && operation.destinationPath === path.join(plan.targetRoot, 'skills', 'tdd-workflow')));
+    assert.ok(plan.operations.some(operation => operation.sourceRelativePath === '.kimi' && operation.destinationPath === plan.targetRoot && operation.strategy === 'sync-root-children'));
+    assert.ok(plan.operations.every(operation => operation.sourceRelativePath !== '.cursor'));
+    assert.ok(plan.operations.every(operation => operation.sourceRelativePath !== 'mcp-configs' && operation.sourceRelativePath !== '.mcp.json'));
+    assert.ok(plan.operations.every(operation => operation.destinationPath === plan.targetRoot || operation.destinationPath.startsWith(`${plan.targetRoot}${path.sep}`)));
   })) passed++; else failed++;
 
   if (test('Kimi MCP planning requires an explicit ECC source root', () => {

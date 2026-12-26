@@ -7,7 +7,7 @@
 > 產品行為（skills、agents、commands、hooks、安裝器）仍遵守下文上游規則。
 > 溝通使用繁體中文，直接交付可驗證結果，避免冗長背景鋪陳。
 
-This is a **production-ready AI coding plugin** providing 71 specialized agents, 314 skills, 98 commands, and automated hook workflows for software development.
+This is a **production-ready AI coding plugin** providing 72 specialized agents, 329 skills, 99 commands, and automated hook workflows for software development.
 
 **Version:** 2.2.3
 
@@ -52,6 +52,7 @@ This is a **production-ready AI coding plugin** providing 71 specialized agents,
 | harness-optimizer | Harness config tuning | Reliability, cost, throughput |
 | rust-reviewer | Rust code review | Rust projects |
 | rust-build-resolver | Rust build errors | Rust build failures |
+| gdscript-reviewer | GDScript and Godot 4 code review | Godot projects |
 | pytorch-build-resolver | PyTorch runtime/CUDA/training errors | PyTorch build/training failures |
 | mle-reviewer | Production ML pipeline review | ML pipelines, evals, serving, monitoring, rollback |
 | rag-pipeline-reviewer | RAG pipeline review | Retrieval quality, chunking, reranking, RAGAS evaluation coverage |
@@ -216,9 +217,9 @@ Troubleshoot failures: check test isolation → verify mocks → fix implementat
 ## Project Structure
 
 ```
-agents/          — 71 specialized subagents
-skills/          — 314 workflow skills and domain knowledge
-commands/        — 98 slash commands
+agents/          — 72 specialized subagents
+skills/          — 329 workflow skills and domain knowledge
+commands/        — 99 slash commands
 hooks/           — Trigger-based automations
 rules/           — Always-follow guidelines (common + per-language)
 scripts/         — Cross-platform Node.js utilities

@@ -10,7 +10,6 @@
 
 | 項目 | 為什麼 | 驗收方式 | 建議執行者 | 證據 |
 | --- | --- | --- | --- | --- |
-| 整棵採用上游 `d2ef2680..4adeee67`（847 個 commit），讓 Upstream check 回綠 | Upstream check 自 `78b42c65`（run 44870480754）起紅：`--strict` 回報 847 個未審 commit；2026-11-23 `git merge-tree --merge-base d2ef2680 HEAD upstream/main` 試算 664 檔、15 個衝突檔 | 比照 2026-11-03 三方合併（base `d2ef2680`），15 個衝突檔逐一裁決、fork overlay 與 hook 解析器實查仍在；`tools\dev_check.ps1` 與 fork CI（windows-latest）綠；`tools/upstream_baseline.json` 推進到採用的 SHA，Upstream check 綠 | Claude Opus | docs/fork/DECISIONS.md 2026-11-23；run 44870480754 |
 
 ## 中期：等條件成立再做
 

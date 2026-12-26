@@ -21,7 +21,7 @@ const { execFileSync, spawnSync } = require('child_process');
 const path = require('path');
 
 const { findProjectRoot, detectFormatter, resolveFormatterBin } = require('../lib/resolve-formatter');
-const { buildCmdShimInvocation, isWindowsCmdShim } = require('../lib/windows-cmd');
+const { getLinterInvocation } = require('./pre-bash-commit-quality');
 
 const MAX_DIRECT_STDIN_BYTES = 16 * 1024 * 1024;
 
@@ -37,7 +37,7 @@ function run(rawInput) {
     const input = JSON.parse(rawInput);
     const filePath = input.tool_input?.file_path;
 
-    if (filePath && /\.(ts|tsx|js|jsx)$/.test(filePath)) {
+    if (filePath && /\.(?:[cm]?[jt]s|[jt]sx)$/.test(filePath)) {
       try {
         const resolvedFilePath = path.resolve(filePath);
         const projectRoot = findProjectRoot(path.dirname(resolvedFilePath));
@@ -51,17 +51,19 @@ function run(rawInput) {
         // Prettier: `--write` = format only
         const args = formatter === 'biome' ? [...resolved.prefix, 'check', '--write', resolvedFilePath] : [...resolved.prefix, '--write', resolvedFilePath];
 
-        if (isWindowsCmdShim(resolved.bin)) {
-          // Windows: .cmd files require cmd.exe. Each token travels in its own
-          // environment variable (no shell: true), so spaces and cmd
-          // metacharacters in the path stay inside one argument. A token that
-          // could break out of its quotes throws and the file is skipped.
-          const invocation = buildCmdShimInvocation(resolved.bin, args, {
+        if (process.platform === 'win32' && resolved.bin.endsWith('.cmd')) {
+          // A .cmd shim only runs through cmd.exe. Use the runner quality-gate.js
+          // uses: each argument reaches the shim as an environment value that
+          // cmd.exe never parses, so a project under "C:\Users\Jane Doe" or a
+          // route file such as app\(marketing)\page.tsx is formatted, not skipped.
+          // The platform is passed so this module's process decides (tests swap it).
+          const invocation = getLinterInvocation(resolved.bin, args, process.platform);
+          const result = spawnSync(invocation.command, invocation.args, {
+            ...invocation.options,
             cwd: projectRoot,
-            stdio: 'pipe',
-            timeout: 15000
+            timeout: 15000,
+            shell: false
           });
-          const result = spawnSync(invocation.command, invocation.args, invocation.options);
           if (result.error) throw result.error;
           if (typeof result.status === 'number' && result.status !== 0) {
             throw new Error(result.stderr?.toString() || `Formatter exited with status ${result.status}`);
