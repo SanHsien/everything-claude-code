@@ -6,6 +6,8 @@ on:
     tags: ['v*']
   pull_request:
     branches: [main]
+  # Fork: run the full suite on a verify/* branch before main moves.
+  workflow_dispatch:
 
 # Prevent duplicate runs
 concurrency:
