@@ -49,6 +49,8 @@ jobs:
         run: node scripts/ci/validate-install-manifests.js
 
       - name: Validate Grok marketplace source pin
+        # Fork history is squashed, so the pinned upstream commit is not an ancestor here.
+        if: github.repository == 'affaan-m/ECC'
         run: node scripts/ci/validate-grok-pin.js
 
       - name: Validate workflow security
