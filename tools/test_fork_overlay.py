@@ -228,10 +228,22 @@ def test_dangerous_workflows_are_gated_to_upstream() -> None:
         assert _unguarded_jobs(text) == [], name
 
 
+# The Grok pin check needs an upstream commit that this fork's squashed history
+# does not contain, so that one step stays on the official repository.
+GROK_PIN_GUARD = (
+    f"        if: github.repository == '{OFFICIAL_REPO}'\n"
+    "        run: node scripts/ci/validate-grok-pin.js\n"
+)
+
+
+def _without_grok_pin_guard(text: str) -> str:
+    return text.replace("\r\n", "\n").replace(GROK_PIN_GUARD, "")
+
+
 def test_product_ci_is_not_official_repo_only() -> None:
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "windows-latest" in ci
-    assert f"github.repository == '{OFFICIAL_REPO}'" not in ci
+    assert f"github.repository == '{OFFICIAL_REPO}'" not in _without_grok_pin_guard(ci)
 
 
 def test_every_workflow_is_classified_gated_or_ungated() -> None:
@@ -244,7 +256,7 @@ def test_ungated_workflows_are_not_official_repo_only() -> None:
     workflows = ROOT / ".github" / "workflows"
     for name in UNGATED_WORKFLOWS:
         text = (workflows / name).read_text(encoding="utf-8")
-        assert official_guard not in text, name
+        assert official_guard not in _without_grok_pin_guard(text), name
 
 
 def test_security_and_contributing_name_the_fork() -> None:
