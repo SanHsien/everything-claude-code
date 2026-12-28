@@ -36,8 +36,9 @@ function run() {
   let passed = 0;
   let failed = 0;
 
-  if (test('runs on schedule and manual dispatch', () => {
-    assert.match(source, /schedule:\r?\n\s+- cron: '17 \*\/6 \* \* \*'/);
+  // Fork patch: the job is guarded to upstream, so the schedule only produced skipped runs.
+  if (test('runs on manual dispatch only', () => {
+    assert.doesNotMatch(source, /schedule:/);
     assert.match(source, /workflow_dispatch:/);
   })) passed++; else failed++;
 
