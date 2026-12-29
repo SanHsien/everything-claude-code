@@ -110,4 +110,4 @@ PR #3880–#3895（10 筆）與 issue #3879–#3896（8 筆）逐筆分流，未
 
 ## 2026-12-30：採用上游到 `b5aa19e15`
 
-`88e768f59..b5aa19e15` 以三方套用，壓成 `main` 上的單一 commit；水位推進到 `b5aa19e15c8fd370319ea22f8d1104d42aa0af34`，PR #4617、issue #4610。衝突處理與延後項目見 [`DECISIONS.md`](DECISIONS.md) 同日條目。
+`88e768f59..b5aa19e15` 以三方套用，壓成 `main` 上的單一 commit；水位推進到 `b5aa19e15c8fd370319ea22f8d1104d42aa0af34`，PR #4622、issue #4610。衝突處理與延後項目見 [`DECISIONS.md`](DECISIONS.md) 同日條目。
