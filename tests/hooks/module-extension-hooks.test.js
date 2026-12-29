@@ -120,7 +120,7 @@ function shimArgv(call) {
 
 // npx is a .cmd shim on Windows, so tsc may only show up in the shim's argv.
 function runsTsc(bin, args, options) {
-  return shimArgv({ bin, args, options })[1] === 'tsc';
+  return shimArgv({ bin, args, options }).includes('tsc');
 }
 
 function assertBatchCalls({ calls }, files) {
@@ -128,7 +128,7 @@ function assertBatchCalls({ calls }, files) {
   // temp directory has a space in it: the .cmd shim gets each path literally.
   assert.deepStrictEqual(calls.map(call => shimArgv(call).slice(1)), [
     ['--write', ...files],
-    ['tsc', '--noEmit', '--pretty', 'false'],
+    ['--no-install', 'tsc', '--noEmit', '--pretty', 'false'],
   ]);
 }
 

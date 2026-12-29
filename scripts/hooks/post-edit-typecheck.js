@@ -38,7 +38,9 @@ function runTsc(cwd) {
     return spawnSync(process.execPath, [localTsc, ...TSC_ARGS], options);
   }
   const npxBin = process.platform === "win32" ? "npx.cmd" : "npx";
-  const args = ["tsc", ...TSC_ARGS];
+  // Without --no-install and with no TypeScript installed, npx downloads and
+  // runs the npm package named `tsc`, which is not the compiler.
+  const args = ["--no-install", "tsc", ...TSC_ARGS];
   if (isWindowsCmdShim(npxBin)) {
     const invocation = buildCmdShimInvocation(npxBin, args, options);
     return spawnSync(invocation.command, invocation.args, invocation.options);
@@ -141,6 +143,12 @@ if (require.main === module) {
                 "[Hook] TypeScript errors in " + path.basename(filePath) + ":",
               );
               relevantLines.forEach((line) => console.error(line));
+            } else if (err.status > 0 && !/error TS\d+:/.test(output)) {
+              // tsc prints a code with every error. Without one, npx found no
+              // TypeScript, or ran the wrong `tsc` from its cache.
+              console.error(
+                "[Hook] TypeScript check could not complete in " + dir + ": is TypeScript installed?",
+              );
             }
           }
         }
