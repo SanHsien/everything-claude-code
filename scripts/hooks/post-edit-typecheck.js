@@ -120,10 +120,12 @@ if (require.main === module) {
             // tsc exits non-zero when there are errors — filter to edited file
             const output = (result.stdout || "") + (result.stderr || "");
             if (!/error TS\d+/.test(output)) {
+              // tsc prints a code with every error. Without one, npx found no
+              // TypeScript, or ran the wrong `tsc` from its cache.
               const firstLine = output.split("\n").find((line) => line.trim()) || "";
               console.error(
                 "[Hook] TypeScript check failed without diagnostics (exit " +
-                  result.status + "): " + firstLine.trim(),
+                  result.status + ") in " + dir + ": is TypeScript installed? " + firstLine.trim(),
               );
             }
             // Compute paths that uniquely identify the edited file.
@@ -143,12 +145,6 @@ if (require.main === module) {
                 "[Hook] TypeScript errors in " + path.basename(filePath) + ":",
               );
               relevantLines.forEach((line) => console.error(line));
-            } else if (err.status > 0 && !/error TS\d+:/.test(output)) {
-              // tsc prints a code with every error. Without one, npx found no
-              // TypeScript, or ran the wrong `tsc` from its cache.
-              console.error(
-                "[Hook] TypeScript check could not complete in " + dir + ": is TypeScript installed?",
-              );
             }
           }
         }

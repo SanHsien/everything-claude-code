@@ -164,6 +164,17 @@ test('the direct typecheck reports mts and cts diagnostics and skips JavaScript 
   }
 });
 
+test('the direct typecheck never downloads tsc and says when TypeScript is missing', ({ root, files }) => {
+  const file = files.find(candidate => path.extname(candidate) === '.ts');
+  const { calls, diagnostics } = invokeHook('post-edit-typecheck', root, JSON.stringify({ tool_input: { file_path: file } }), {
+    compilerResult: { status: 1, stdout: '', stderr: 'npm error could not determine executable to run\n' },
+  });
+  assert.strictEqual(calls.length, 1);
+  assert.ok(shimArgv(calls[0]).includes('--no-install'), 'npx must be told not to download a package');
+  assert.strictEqual(diagnostics.trim().split('\n').length, 1, diagnostics);
+  assert.ok(diagnostics.includes('is TypeScript installed? npm error could not determine executable'), diagnostics);
+});
+
 test('the accumulator-to-Stop pipeline formats one batch and typechecks module files once', ({ root, files }) => {
   const plugin = path.join(root, '.claude', 'plugins', 'installed', 'source.mts');
   fs.mkdirSync(path.dirname(plugin), { recursive: true });
