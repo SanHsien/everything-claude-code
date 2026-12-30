@@ -1127,3 +1127,11 @@ GitHub 會因 Actions 用量停用整個 fork（近期已有數個 fork 遇到�
 - issue #4549、#4551、#4558、#4585 對應上列延後的 PR 或尚無修正；#4573 沒有內容；#4597 是安裝步驟的提問。
 - issue #4601、#4602、#4607、#4609 沒有可重現的內容；#4610（每個鉤子多花約 200 毫秒啟動 Node）是效能提問，等上游處理。
 - **驗證**：先推分支跑 fork 的 Windows CI，綠燈才併入 `main`。本機完整測試 604 檔有 9 檔失敗：6 檔在未修改的 `main` 上同樣失敗（這台電腦沒有建立符號連結的權限，或 Node 26 與 `yargs` 不相容），`grok-canonical-install` 也是符號連結權限，`install-apply` 與 `integration/hooks` 是機器忙碌時逾時，單獨重跑都通過。
+
+## 2026-12-30：`minimatch` 11.0.12 → 11.0.25、`brace-expansion` 5.0.12 → 5.1.6
+
+**決定**：`package.json` 的 `overrides` 與 `resolutions` 一起更新這兩項，兩份鎖檔重新產生。
+
+**理由**：`minimatch` 低於 11.0.25 有會吃滿 CPU 的漏洞（Dependabot #84、#85）。Dependabot 自己更新失敗，因為版本被本 repo 釘住。新版 `minimatch` 需要 `brace-expansion ^5.1.6`，只升前者會裝到不相容的版本，所以兩個一起升。
+
+**移除條件**：同 2026-11-03 那則。
